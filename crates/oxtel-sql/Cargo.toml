@@ -27,7 +27,7 @@ deadpool-postgres = ["postgres", "dep:deadpool-postgres"]
 "sqlx-0.9" = ["dep:sqlx-0_9", "dep:async-stream", "dep:futures-core", "dep:futures-util"]
 
 [dependencies]
-metrics = "0.24"
+metrics = "0.25"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # Any rusqlite from 0.33 on: a program links one SQLite, so cargo settles on
 # the version the program already uses. trace_v2 is the same across these.

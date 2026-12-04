@@ -33,7 +33,7 @@ oxtel-otlp = { path = "../oxtel-otlp", version = "0.4.2", optional = true }
 oxtel-config = { path = "../oxtel-config", version = "0.4.2", optional = true }
 oxtel-prometheus = { path = "../oxtel-prometheus", version = "0.4.2" }
 oxtel-sql = { path = "../oxtel-sql", version = "0.4.2", optional = true }
-metrics = "0.24"
+metrics = "0.25"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-core = { version = "0.1.36", default-features = false, features = ["std"] }
 tracing-log = { version = "0.2", default-features = false, features = ["log-tracer", "std"], optional = true }

@@ -22,7 +22,7 @@ oxtel-sdk = { path = "../oxtel-sdk", version = "0.4.2", features = ["http"] }
 oxtel-prometheus = { path = "../oxtel-prometheus", version = "0.4.2" }
 axum = { version = "0.8", default-features = false, features = ["matched-path"], optional = true }
 http = "1.4"
-metrics = "0.24"
+metrics = "0.25"
 pin-project-lite = "0.2"
 tower-layer = "0.3"
 tower-service = "0.3"

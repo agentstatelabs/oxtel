@@ -1668,6 +1668,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "metrics"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddbb68b0f5966fd46a635378ab73f7b65b2023f4e8b2d9cb85bc4c2cc186b395"
+dependencies = [
+ "portable-atomic",
+ "rapidhash",
+]
+
+[[package]]
 name = "metrics-exporter-prometheus"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1676,7 +1686,7 @@ dependencies = [
  "base64 0.22.1",
  "evmap",
  "indexmap",
- "metrics",
+ "metrics 0.24.6",
  "metrics-util",
  "quanta",
  "thiserror",
@@ -1691,7 +1701,7 @@ dependencies = [
  "crossbeam-epoch",
  "crossbeam-utils",
  "hashbrown 0.16.1",
- "metrics",
+ "metrics 0.24.6",
  "quanta",
  "rand 0.9.5",
  "rand_xoshiro",
@@ -1940,7 +1950,7 @@ name = "oxtel"
 version = "0.4.2"
 dependencies = [
  "log",
- "metrics",
+ "metrics 0.25.0",
  "oxtel-config",
  "oxtel-otlp",
  "oxtel-prometheus",
@@ -1962,7 +1972,7 @@ version = "0.0.0"
 dependencies = [
  "cpu-time",
  "criterion",
- "metrics",
+ "metrics 0.25.0",
  "metrics-exporter-prometheus",
  "opentelemetry",
  "opentelemetry-appender-tracing",
@@ -1988,7 +1998,7 @@ dependencies = [
 name = "oxtel-conformance"
 version = "0.0.0"
 dependencies = [
- "metrics",
+ "metrics 0.25.0",
  "oxtel-otlp",
  "oxtel-prometheus",
  "oxtel-sdk",
@@ -2002,7 +2012,7 @@ name = "oxtel-examples"
 version = "0.0.0"
 dependencies = [
  "axum",
- "metrics",
+ "metrics 0.25.0",
  "oxtel",
  "oxtel-otlp",
  "oxtel-prometheus",
@@ -2027,7 +2037,7 @@ dependencies = [
 name = "oxtel-genai"
 version = "0.4.2"
 dependencies = [
- "metrics",
+ "metrics 0.25.0",
  "oxtel-sdk",
  "oxtel-semconv",
  "tracing",
@@ -2042,7 +2052,7 @@ dependencies = [
  "fastrand",
  "flate2",
  "http",
- "metrics",
+ "metrics 0.25.0",
  "oxtel-sdk",
  "prost",
  "rcgen",
@@ -2060,7 +2070,7 @@ dependencies = [
 name = "oxtel-prometheus"
 version = "0.4.2"
 dependencies = [
- "metrics",
+ "metrics 0.25.0",
  "oxtel-sdk",
  "tracing",
  "tracing-subscriber",
@@ -2073,7 +2083,7 @@ dependencies = [
  "async-trait",
  "axum",
  "http",
- "metrics",
+ "metrics 0.25.0",
  "oxtel-sdk",
  "oxtel-semconv",
  "oxtel-tower",
@@ -2090,7 +2100,7 @@ version = "0.4.2"
 dependencies = [
  "axum",
  "http",
- "metrics",
+ "metrics 0.25.0",
  "oxtel-sdk",
  "oxtel-semconv",
  "rmcp",
@@ -2108,7 +2118,7 @@ dependencies = [
  "fastrand",
  "http",
  "log",
- "metrics",
+ "metrics 0.25.0",
  "proptest",
  "serde_json",
  "smallvec",
@@ -2130,7 +2140,7 @@ dependencies = [
  "deadpool-postgres",
  "futures-core",
  "futures-util",
- "metrics",
+ "metrics 0.25.0",
  "oxtel-sdk",
  "oxtel-semconv",
  "rusqlite",
@@ -2146,7 +2156,7 @@ dependencies = [
 name = "oxtel-tokio"
 version = "0.4.2"
 dependencies = [
- "metrics",
+ "metrics 0.25.0",
  "oxtel-sdk",
  "tokio",
 ]
@@ -2157,7 +2167,7 @@ version = "0.4.2"
 dependencies = [
  "axum",
  "http",
- "metrics",
+ "metrics 0.25.0",
  "oxtel-prometheus",
  "oxtel-sdk",
  "oxtel-semconv",
@@ -3140,7 +3150,7 @@ dependencies = [
 name = "shipping"
 version = "0.0.0"
 dependencies = [
- "metrics",
+ "metrics 0.24.6",
  "tracing",
 ]
 

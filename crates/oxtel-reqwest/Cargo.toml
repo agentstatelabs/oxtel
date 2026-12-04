@@ -25,7 +25,7 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 oxtel-sdk = { path = "../oxtel-sdk" }
 oxtel-semconv = { path = "../oxtel-semconv", features = ["experimental"] }
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
-metrics = "0.24"
+metrics = "0.25"
 tokio = { version = "1", features = ["macros", "rt", "net"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
