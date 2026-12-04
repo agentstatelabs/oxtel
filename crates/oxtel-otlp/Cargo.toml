@@ -42,7 +42,7 @@ http = "1.4"
 tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "net"] }
 tonic = { version = "0.14", default-features = false, features = ["server", "tls-ring", "gzip"] }
 tower-service = "0.3"
-metrics = "0.24"
+metrics = "0.25"
 serde_json = "1"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
