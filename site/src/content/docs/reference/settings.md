@@ -41,7 +41,7 @@ What every span, metric and log record says about where it came from.
 |---|---|---|
 | <span data-pagefind-weight="7">`OTEL_SERVICE_NAME`</span> | `unknown_service:` and the executable's name | The service's name, as backends show it. It takes precedence over a `service.name` in `OTEL_RESOURCE_ATTRIBUTES`. |
 | <span data-pagefind-weight="7">`OTEL_RESOURCE_ATTRIBUTES`</span> | unset | More about the service, as `key=value` pairs separated by commas, such as `deployment.environment.name=prod`. They take precedence over what's detected. |
-| <span data-pagefind-weight="7">`OTEL_EXPERIMENTAL_RESOURCE_DETECTORS`</span> | all of them | Which detectors run at startup, separated by commas: `service`, `host`, `os`, `process`, `container` and `k8s`; or `none`. |
+| <span data-pagefind-weight="7">`OTEL_EXPERIMENTAL_RESOURCE_DETECTORS`</span> | all but the cloud ones | Which detectors run at startup, separated by commas: `service`, `host`, `os`, `process`, `container`, `k8s`, `aws`, `gcp` and `azure`; or `none`. The cloud detectors, `aws`, `gcp` and `azure`, ask the provider's metadata service over the network, so they run only when named. |
 | <span data-pagefind-weight="7">`K8S_NODE_NAME`</span> | unset | The Kubernetes node, for `k8s.node.name`. Pass it into the pod through the downward API, from `spec.nodeName`. The namespace and pod are found without it. |
 
 ## Sending with OTLP

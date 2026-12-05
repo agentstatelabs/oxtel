@@ -1,8 +1,10 @@
 //! The resource: attributes describing what produced the telemetry, such as
 //! `service.name`.
 
+mod cloud;
 mod detect;
 
+pub use cloud::{AwsDetector, AzureDetector, GcpDetector};
 pub use detect::{
     ContainerDetector, Detector, HostDetector, KubernetesDetector, OsDetector, ProcessDetector,
     ServiceInstanceDetector, container_id_from_cgroup, container_id_from_mountinfo,
