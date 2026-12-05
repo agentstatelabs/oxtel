@@ -10,7 +10,7 @@ _Phase 0, measured 2026-10-09._
 
 **Environment:** Apple M4 Pro (10 performance and 4 efficiency cores), 24 GiB RAM, macOS 26.6.2, rustc 1.94.1, release builds. It's a laptop with other work running, so absolute numbers vary; the comparisons hold across repeated runs except where noted.
 
-**Measured on 2026-12-05:** the 64-thread counter and 8-thread histogram rows, and the sections on threads that collide, contended histograms and what was tried and not kept, ran on an Apple M5 Max (18 cores), 36 GiB RAM, macOS 27.2.1, rustc 1.94.1. Compare them with each other, not with the Phase 0 rows.
+**Measured on 2026-12-05:** the 64-thread counter and 8-thread histogram rows, and the sections on threads that collide, contended histograms, where the time goes and what was tried and not kept, ran on an Apple M5 Max (18 cores), 36 GiB RAM, macOS 27.2.1, rustc 1.94.1. Compare them with each other, not with the Phase 0 rows.
 
 ## Making it fair
 
@@ -143,14 +143,33 @@ Phase 0's gate was "oxtel equal or better on overhead". It passes.
 - **End to end:** more throughput, less CPU, bounded memory.
 - **Logs** (added after Phase 0): at parity for a bare event, and 1.6× faster for an event inside a span.
 
+## Where the time goes
+
+Profiled on 2026-12-05 (oxtel-perf t-005), before changing anything, to find the next speedups. Each criterion benchmark ran under macOS's `sample` for 8 seconds, and the end-to-end pipeline's oxtel process for one second of its burst. Shares are of the instrumented thread's samples. The allocation counts come from `bench/tests/allocations.rs`.
+
+| Workload | Allocator (malloc and free) | Reading the clock | The rest |
+|---|---|---|---|
+| Span with 3 fields | 44% | 15% | 41% |
+| Span with 5 events | 55% | 11% | 34% |
+| Log event with 3 fields | 39% | 15% | 46% |
+| Histogram with an exemplar | | 47% | 53%, most of it finding the current span |
+
+- **The allocator is the biggest cost,** on this macOS at least: macOS 27's allocator reads the clock on every `free`. A span with 3 fields makes 4 allocations (561 bytes), against the official stack's 9 (1,217 bytes); a log event makes 2, as the official stack does. Inside a span, each event's fields are copied into owned values (`record_i64`, `record_debug` and `Value::from(&str)` are a third of that benchmark's time outside the allocator). Fewer allocations per span and per event would pay off most, but should be measured on Linux first, where `free` doesn't read the clock.
+- **Clock reads:** a span reads the wall clock when it starts and when it ends, and each read is about 15% of the span. An exemplar's one read is about 47% of its cost, roughly 19 ns of its 36. A coarse clock for exemplars is the cheapest win here.
+- **Finding the current span** is the other half of an exemplar, and all of "current span context": the dispatcher lookup, the registry's slab and the span's extensions. Keeping the current span's context in a thread-local as spans are entered and exited would make it one read.
+- **Handing finished spans to the export thread:** in a burst, a producing thread spends 20% of its time in the hand-off. Every thread sends into one bounded channel, each span is boxed for it, and when the queue is full each dropped span bumps one counter that every thread shares. Per-thread buffers handed over in batches, and a contention-adaptive counter for drops, are the LongAdder-style fixes.
+- **The export thread** spends its time turning spans into OTLP (43%), encoding and sending (36%); it isn't the bottleneck while producers outrun it.
+- **Not profiled:** gauges updated from many threads, since no benchmark does that yet.
+
 ## Tried and not kept
 
 - **Span attributes kept inline** (oxtel-perf t-006, 2026-12-05). A span kept its first few attributes inside itself instead of in a `Vec`, saving an allocation. Interleaved against main, median of three rounds: a span with 3 fields went from 177 to 166 ns, but a parent with 3 children went from 647 to 686 ns (6% slower), and a span with 5 events didn't change. It would also have changed the type of a public field, a breaking change. Not kept.
+- **Contended counters growing their slots gradually** (oxtel-perf t-002, 2026-12-05). A contended counter took 2 slots at first and doubled them while threads still collided, instead of taking one per hardware thread at once. Memory fell by three quarters: 1,999 series each incremented by 8 threads at once took about 1,050 bytes each instead of 4,096 (`bench/tests/allocations.rs`). But finding a slot took one more step, and every variant tried was slower under contention in every round: 8 threads on one series 0.28–0.30 → 0.33–0.34 ns, 64 threads 0.14 → 0.17 ns. 4 KiB per contended series is at most 8 MiB for an instrument at its cardinality limit, and only series that threads really contend for pay it. Not kept.
 
 ## Follow-ups
 
 - **Contended exponential histograms.** An exponential histogram series still records under one lock, so it doesn't spread out under contention as explicit-bucket histograms now do.
-- **A cheaper exemplar timestamp**, for example a coarse clock.
+- **From the profile above,** most promising first: a coarse clock for exemplars; the current span's context kept in a thread-local; per-thread hand-off to the export queue with a contention-adaptive drop counter; and fewer allocations per span and per event, measured on Linux too.
 - **Run these in CI on fixed hardware** to catch regressions. Shared CI runners are too noisy for absolute numbers.
 
 ## Reproducing
