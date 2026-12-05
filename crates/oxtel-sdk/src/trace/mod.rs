@@ -33,4 +33,4 @@ pub use layer::{
 pub use mapping::{EventMapping, MappedSpan};
 pub use processor::{BatchSpanProcessor, NoopSpanProcessor, SimpleSpanProcessor, SpanProcessor};
 pub use provider::{TracerProvider, TracerProviderBuilder};
-pub use sampler::Sampler;
+pub use sampler::{Sampler, SamplerHandle};

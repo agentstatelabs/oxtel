@@ -4,7 +4,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use opentelemetry::trace::TraceContextExt;
-use oxtel_bench::{baseline, otel_traces, oxtel_traces};
+use oxtel_bench::{baseline, otel_traces, oxtel_traces, oxtel_traces_with_sampler_handle};
 use tracing::dispatcher::with_default;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -78,5 +78,25 @@ fn current_context(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, spans, current_context);
+/// What a sampler that can change costs each span start, against a fixed
+/// one.
+fn sampler_handle(c: &mut Criterion) {
+    for (group, sampled) in [
+        ("span, 3 fields, sampler handle", true),
+        ("span, 3 fields, not sampled, sampler handle", false),
+    ] {
+        let mut g = c.benchmark_group(group);
+        let (_fixed, fixed) = oxtel_traces(sampled);
+        g.bench_function("fixed sampler", |b| {
+            with_default(&fixed, || b.iter(one_span))
+        });
+        let (_handle, handle) = oxtel_traces_with_sampler_handle(sampled);
+        g.bench_function("sampler handle", |b| {
+            with_default(&handle, || b.iter(one_span))
+        });
+        g.finish();
+    }
+}
+
+criterion_group!(benches, spans, current_context, sampler_handle);
 criterion_main!(benches);

@@ -11,7 +11,7 @@ use crate::trace::mapping::EventMapping;
 use crate::trace::processor::{
     BatchSpanProcessor, NoopSpanProcessor, SimpleSpanProcessor, SpanProcessor,
 };
-use crate::trace::sampler::Sampler;
+use crate::trace::sampler::{Sampler, SamplerHandle, SamplerSource};
 
 /// One trace pipeline. Hand its [`layer`](TracerProvider::layer) to a
 /// `tracing` subscriber, and keep the provider alive: dropping it flushes
@@ -65,6 +65,7 @@ enum ProcessorChoice {
 pub struct TracerProviderBuilder {
     resource: Option<Resource>,
     sampler: Option<Sampler>,
+    sampler_handle: Option<SamplerHandle>,
     limits: Option<SpanLimits>,
     span_events: bool,
     error_events_to_status: bool,
@@ -77,6 +78,7 @@ impl Default for TracerProviderBuilder {
         TracerProviderBuilder {
             resource: None,
             sampler: None,
+            sampler_handle: None,
             limits: None,
             span_events: true,
             error_events_to_status: true,
@@ -96,6 +98,14 @@ impl TracerProviderBuilder {
     /// The sampler. Default: [`Sampler::from_env`].
     pub fn with_sampler(mut self, sampler: Sampler) -> Self {
         self.sampler = Some(sampler);
+        self
+    }
+
+    /// Take the sampler from `handle`, so it can be changed while the
+    /// program runs. This replaces [`with_sampler`](Self::with_sampler):
+    /// the handle's sampler is the one used.
+    pub fn with_sampler_handle(mut self, handle: SamplerHandle) -> Self {
+        self.sampler_handle = Some(handle);
         self
     }
 
@@ -191,7 +201,10 @@ impl TracerProviderBuilder {
             shared: Arc::new(Shared {
                 processor,
                 records,
-                sampler: self.sampler.unwrap_or_else(Sampler::from_env),
+                sampler: match self.sampler_handle {
+                    Some(handle) => SamplerSource::Handle(handle),
+                    None => SamplerSource::Fixed(self.sampler.unwrap_or_else(Sampler::from_env)),
+                },
                 limits: self.limits.unwrap_or_else(SpanLimits::from_env),
                 span_events: self.span_events,
                 error_events_to_status: self.error_events_to_status,

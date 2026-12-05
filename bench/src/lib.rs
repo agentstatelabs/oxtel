@@ -60,18 +60,37 @@ impl opentelemetry_sdk::trace::SpanProcessor for OtelDiscardSpans {
 
 /// oxtel's trace layer, sampling everything or nothing.
 pub fn oxtel_traces(sampled: bool) -> (oxtel_sdk::trace::TracerProvider, Dispatch) {
-    let sampler = if sampled {
-        oxtel_sdk::trace::Sampler::AlwaysOn
-    } else {
-        oxtel_sdk::trace::Sampler::AlwaysOff
-    };
     let provider = oxtel_sdk::trace::TracerProvider::builder()
         .with_resource(oxtel_sdk::Resource::builder().without_env().build())
-        .with_sampler(sampler)
+        .with_sampler(oxtel_sampler(sampled))
         .with_processor(DiscardSpans)
         .build();
     let dispatch = Dispatch::new(tracing_subscriber::registry().with(provider.layer()));
     (provider, dispatch)
+}
+
+/// [`oxtel_traces`], with the sampler behind a
+/// [`SamplerHandle`](oxtel_sdk::trace::SamplerHandle) that could change it,
+/// as remote configuration does.
+pub fn oxtel_traces_with_sampler_handle(
+    sampled: bool,
+) -> (oxtel_sdk::trace::TracerProvider, Dispatch) {
+    let handle = oxtel_sdk::trace::SamplerHandle::new(oxtel_sampler(sampled));
+    let provider = oxtel_sdk::trace::TracerProvider::builder()
+        .with_resource(oxtel_sdk::Resource::builder().without_env().build())
+        .with_sampler_handle(handle)
+        .with_processor(DiscardSpans)
+        .build();
+    let dispatch = Dispatch::new(tracing_subscriber::registry().with(provider.layer()));
+    (provider, dispatch)
+}
+
+fn oxtel_sampler(sampled: bool) -> oxtel_sdk::trace::Sampler {
+    if sampled {
+        oxtel_sdk::trace::Sampler::AlwaysOn
+    } else {
+        oxtel_sdk::trace::Sampler::AlwaysOff
+    }
 }
 
 /// `tracing-opentelemetry` over the official SDK, sampling everything or

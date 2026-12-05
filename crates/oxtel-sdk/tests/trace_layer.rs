@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use oxtel_sdk::context::TraceFlags;
 use oxtel_sdk::trace::{
-    BatchConfig, ExportError, InMemorySpanExporter, Sampler, SpanData, SpanExporter, SpanKind,
-    SpanLimits, Status, TracerProvider, attach_remote_parent, current_span_context, span_context,
+    BatchConfig, ExportError, InMemorySpanExporter, Sampler, SamplerHandle, SpanData, SpanExporter,
+    SpanKind, SpanLimits, Status, TracerProvider, attach_remote_parent, current_span_context,
+    span_context,
 };
 use oxtel_sdk::{Resource, SpanContext, SpanId, TraceId, Value};
 use tracing_subscriber::Layer;
@@ -542,5 +543,46 @@ fn error_events_to_status_can_be_turned_off_and_works_without_span_events() {
         Status::Error {
             description: "past it".into()
         }
+    );
+}
+
+#[test]
+fn a_sampler_handle_changes_sampling_mid_run() {
+    let exporter = InMemorySpanExporter::default();
+    let sampler = SamplerHandle::new(Sampler::AlwaysOn);
+    let provider = TracerProvider::builder()
+        .with_resource(Resource::builder().without_env().build())
+        // The handle wins over a fixed sampler.
+        .with_sampler(Sampler::AlwaysOff)
+        .with_sampler_handle(sampler.clone())
+        .with_simple_exporter(exporter.clone())
+        .build();
+    with_layer(&provider, || {
+        let started = tracing::info_span!("started before the change");
+        let entered = started.enter();
+        tracing::info_span!("before").in_scope(|| {});
+        sampler.set(Sampler::ParentBased(Box::new(Sampler::AlwaysOff)));
+        // A child follows its sampled parent; a new root follows the new
+        // sampler.
+        tracing::info_span!("child after").in_scope(|| {});
+        drop(entered);
+        drop(started);
+        tracing::info_span!("root after").in_scope(|| {});
+        sampler.set(Sampler::AlwaysOn);
+        tracing::info_span!("root after it's back").in_scope(|| {});
+    });
+    let names: Vec<String> = exporter
+        .finished_spans()
+        .into_iter()
+        .map(|s| s.name.to_string())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "before",
+            "child after",
+            "started before the change",
+            "root after it's back"
+        ]
     );
 }
