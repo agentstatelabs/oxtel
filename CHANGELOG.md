@@ -14,6 +14,7 @@ All notable changes to oxtel are recorded here. The format follows
 
 ### Changed
 - **An `error`-level event inside a span marks the span as failed,** as tracing-opentelemetry does by default. So a function with `#[instrument(err)]` that returns an error now ends with its span's status `Error`, described by the error. Before, only an `otel.status_code` field set a status. A span that records `otel.status_code` itself keeps the status it records. The description is the event's `error` field or, without one, its message.
+- **Threads that collide on a contended counter's slot move apart.** A thread whose update to its slot collides with another thread's now moves to another slot, as Java's `LongAdder` does. Before, two busy threads that drew the same slot shared it for as long as they ran. Two such threads now add 6× faster, and 64 threads on one series 1.6× faster. Uncontended counters are unchanged. bench/RESULTS.md has the measurements.
 
 ### Fixed
 - **The built-in Prometheus endpoint listens on every address its host resolves to.** On macOS `localhost` resolves to `[::1]` first, and the endpoint listened there alone, so a scraper pointed at `127.0.0.1:9464` was refused. Now both answer. An address that can't be bound is skipped, and it's an error only if none can be. With port 0, every address gets the same port.
