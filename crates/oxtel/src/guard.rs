@@ -1,7 +1,7 @@
 //! The guard that keeps the pipelines running and shuts them down.
 
 use std::net::SocketAddr;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use oxtel_prometheus::{PrometheusExporter, PrometheusServer};
@@ -18,10 +18,13 @@ use oxtel_sdk::trace::TracerProvider;
 /// so an unreachable collector delays exit by that much at most.
 #[must_use = "telemetry stops when the guard is dropped; keep it alive in main"]
 pub struct Guard {
-    pub(crate) traces: Option<TracerProvider>,
-    pub(crate) logs: Option<LoggerProvider>,
+    // Shared with the OpAMP client, which reports their statistics.
+    pub(crate) traces: Option<Arc<TracerProvider>>,
+    pub(crate) logs: Option<Arc<LoggerProvider>>,
     pub(crate) metrics: Option<MeterProvider>,
     pub(crate) prometheus: Option<PrometheusServer>,
+    #[cfg(feature = "opamp")]
+    pub(crate) opamp: Option<oxtel_opamp::OpampClient>,
     pub(crate) timeout: Duration,
     pub(crate) summary: String,
 }
@@ -29,12 +32,12 @@ pub struct Guard {
 impl Guard {
     /// The trace pipeline, unless the SDK is disabled.
     pub fn tracer_provider(&self) -> Option<&TracerProvider> {
-        self.traces.as_ref()
+        self.traces.as_deref()
     }
 
     /// The log pipeline, if any exporter wants logs.
     pub fn logger_provider(&self) -> Option<&LoggerProvider> {
-        self.logs.as_ref()
+        self.logs.as_deref()
     }
 
     /// The metrics pipeline, if any exporter wants metrics. Serve
@@ -121,6 +124,14 @@ impl Guard {
         if let Some(p) = self.prometheus.take() {
             spawn(Box::new(move || {
                 drop(p);
+                Ok(())
+            }));
+        }
+        // Says goodbye to the server, waiting at most a few seconds.
+        #[cfg(feature = "opamp")]
+        if let Some(client) = self.opamp.take() {
+            spawn(Box::new(move || {
+                client.shutdown();
                 Ok(())
             }));
         }

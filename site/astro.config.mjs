@@ -90,6 +90,7 @@ export default defineConfig({
 						{ label: 'Metrics for your backend', slug: 'guide/metrics' },
 						{ label: 'Libraries oxtel instruments', slug: 'guide/libraries' },
 						{ label: 'Databases', slug: 'guide/databases' },
+						{ label: 'Remote configuration with OpAMP', slug: 'guide/opamp' },
 						{ label: "When something's wrong", slug: 'guide/troubleshooting' },
 						{ label: 'eBPF and oxtel', slug: 'guide/ebpf' },
 					],

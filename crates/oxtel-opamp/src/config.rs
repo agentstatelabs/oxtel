@@ -71,22 +71,22 @@ impl RemoteConfig {
     /// assert_eq!(RemoteConfig::parse("").unwrap(), RemoteConfig::default());
     /// ```
     pub fn parse(document: &str) -> Result<RemoteConfig, String> {
-        let docs =
-            YamlLoader::load_from_str(document).map_err(|e| format!("isn't valid YAML: {e}"))?;
+        let docs = YamlLoader::load_from_str(document)
+            .map_err(|e| format!("the document isn't valid YAML: {e}"))?;
         let root = match docs.as_slice() {
             [] | [Yaml::Null] => return Ok(RemoteConfig::default()),
             [root] => root,
-            _ => return Err("holds more than one YAML document".into()),
+            _ => return Err("there's more than one YAML document".into()),
         };
         let Yaml::Hash(map) = root else {
-            return Err("isn't a mapping of settings".into());
+            return Err("the document isn't a mapping of settings".into());
         };
         let mut config = RemoteConfig::default();
         let mut sampler = None;
         let mut sampler_arg = None;
         for (key, value) in map {
             let Some(key) = key.as_str() else {
-                return Err(format!("has a key that isn't text: {}", show(key)));
+                return Err(format!("a key isn't text: {}", show(key)));
             };
             if value.is_null() {
                 // `key: ~` is the same as leaving the key out.
@@ -250,7 +250,7 @@ fn ratio(value: &Yaml) -> Result<f64, String> {
 
 fn unknown(key: &str, known: &[&str]) -> String {
     format!(
-        "has no setting `{key}`; a server can set only {}",
+        "there's no setting `{key}`; a server can set only {}",
         known
             .iter()
             .map(|k| format!("`{k}`"))
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn anything_unexpected_fails_the_whole_document() {
         for (document, reason) in [
-            ("endpoint: http://elsewhere", "has no setting `endpoint`"),
+            ("endpoint: http://elsewhere", "no setting `endpoint`"),
             ("sampler: zipkin", "`sampler` must be"),
             ("sampler: traceidratio\nsampler_arg: 2", "from 0 to 1"),
             ("sampler: traceidratio\nsampler_arg: lots", "from 0 to 1"),

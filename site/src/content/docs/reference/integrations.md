@@ -61,7 +61,7 @@ What oxtel detects about where it runs, and records with everything it sends.
 | Containers | The container's id, under Docker with cgroup v1 or v2: [in a container](/deploy/docker/) | Supported |
 | Kubernetes | The namespace and the pod's name, and the node and the pod's UID when the pod spec passes them in: [on Kubernetes](/deploy/kubernetes/) | Supported |
 | Cloud providers | On AWS EC2 and EKS, Google Compute Engine and GKE, and Azure VMs and AKS: the provider, platform, region, zone, account and instance, from the cloud's metadata service. Off unless named in `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` (`aws`, `gcp`, `azure`), since it asks over the network | Supported |
-| Remote management | An OpAMP client, for configuration from a central server, such as sampling and log levels, applied without a restart | Planned |
+| Remote management | An OpAMP client, with the `opamp` feature: a central server sees the program and its telemetry's health, and changes its sampling, filters and signals without a restart: [remote configuration](/guide/opamp/) | Supported |
 
 [Every setting](/reference/settings/) lists what the environment can change, including which detectors run.
 

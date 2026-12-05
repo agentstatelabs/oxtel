@@ -1939,13 +1939,16 @@ dependencies = [
 name = "oxtel"
 version = "0.4.2"
 dependencies = [
+ "flate2",
  "log",
  "metrics",
  "oxtel-config",
+ "oxtel-opamp",
  "oxtel-otlp",
  "oxtel-prometheus",
  "oxtel-sdk",
  "oxtel-sql",
+ "prost",
  "serde_json",
  "sqlx 0.8.6",
  "sqlx 0.9.0",
