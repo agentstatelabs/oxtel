@@ -1,5 +1,10 @@
 //! Head sampling: whether a new span is recorded and exported.
 
+use std::cell::RefCell;
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
 use crate::context::SpanContext;
 use crate::id::TraceId;
 
@@ -82,6 +87,136 @@ impl Sampler {
     }
 }
 
+/// A sampler that can be changed while the program runs, as remote
+/// configuration does. Give a clone to
+/// [`TracerProviderBuilder::with_sampler_handle`](crate::trace::TracerProviderBuilder::with_sampler_handle),
+/// keep one, and [`set`](SamplerHandle::set) a new sampler whenever it
+/// should change.
+///
+/// Spans started after a change use the new sampler, and spans already
+/// started keep their decision. A provider built without a handle reads
+/// its fixed sampler and pays nothing for this.
+///
+/// ```
+/// use oxtel_sdk::trace::{Sampler, SamplerHandle, TracerProvider};
+///
+/// let sampler = SamplerHandle::new(Sampler::AlwaysOn);
+/// let provider = TracerProvider::builder()
+///     .with_sampler_handle(sampler.clone())
+///     .build();
+/// // Later, keep one trace in ten.
+/// sampler.set(Sampler::TraceIdRatio(0.1));
+/// assert_eq!(sampler.get(), Sampler::TraceIdRatio(0.1));
+/// ```
+#[derive(Clone)]
+pub struct SamplerHandle {
+    slot: Arc<Slot>,
+}
+
+struct Slot {
+    /// Tells this handle's entry in a thread's cache from another's.
+    id: u64,
+    /// Goes up by one with each change. A thread whose cached copy is of
+    /// an older version reads the new sampler once; until then, a span
+    /// start reads this number and no lock.
+    version: AtomicU64,
+    current: RwLock<Arc<Sampler>>,
+}
+
+/// One thread's copy of the sampler it last read: the handle's id, the
+/// version, and the sampler.
+type Cached = Option<(u64, u64, Arc<Sampler>)>;
+
+thread_local! {
+    static CACHED: RefCell<Cached> = const { RefCell::new(None) };
+}
+
+impl SamplerHandle {
+    /// A handle starting with `sampler`.
+    pub fn new(sampler: Sampler) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        SamplerHandle {
+            slot: Arc::new(Slot {
+                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+                version: AtomicU64::new(0),
+                current: RwLock::new(Arc::new(sampler)),
+            }),
+        }
+    }
+
+    /// Use `sampler` for spans started from now on.
+    pub fn set(&self, sampler: Sampler) {
+        *self.slot.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(sampler);
+        // After the new sampler is in place: a thread that sees the new
+        // version reads the new sampler.
+        self.slot.version.fetch_add(1, Ordering::Release);
+    }
+
+    /// The sampler in use now.
+    pub fn get(&self) -> Sampler {
+        Sampler::clone(&self.current())
+    }
+
+    fn current(&self) -> Arc<Sampler> {
+        Arc::clone(&self.slot.current.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The current sampler's decision. Reads this thread's cached copy
+    /// unless the sampler has changed since.
+    #[inline]
+    pub(crate) fn should_sample(&self, parent: Option<&SpanContext>, trace_id: TraceId) -> bool {
+        let version = self.slot.version.load(Ordering::Acquire);
+        let cached = CACHED.try_with(|cached| {
+            let mut cached = cached.borrow_mut();
+            match &*cached {
+                Some((id, v, sampler)) if *id == self.slot.id && *v == version => {
+                    sampler.should_sample(parent, trace_id)
+                }
+                _ => {
+                    let sampler = self.current();
+                    let decision = sampler.should_sample(parent, trace_id);
+                    *cached = Some((self.slot.id, version, sampler));
+                    decision
+                }
+            }
+        });
+        // Only while this thread's locals are being destroyed.
+        cached.unwrap_or_else(|_| self.current().should_sample(parent, trace_id))
+    }
+}
+
+impl Default for SamplerHandle {
+    /// A handle starting with the default sampler, `parentbased_always_on`.
+    fn default() -> Self {
+        SamplerHandle::new(Sampler::default())
+    }
+}
+
+impl fmt::Debug for SamplerHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SamplerHandle")
+            .field(&*self.current())
+            .finish()
+    }
+}
+
+/// Where a provider's sampler comes from: fixed when it's built, or a
+/// handle that can change it later.
+pub(crate) enum SamplerSource {
+    Fixed(Sampler),
+    Handle(SamplerHandle),
+}
+
+impl SamplerSource {
+    #[inline]
+    pub(crate) fn should_sample(&self, parent: Option<&SpanContext>, trace_id: TraceId) -> bool {
+        match self {
+            SamplerSource::Fixed(sampler) => sampler.should_sample(parent, trace_id),
+            SamplerSource::Handle(handle) => handle.should_sample(parent, trace_id),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +263,46 @@ mod tests {
             Some(Sampler::TraceIdRatio(1.0))
         );
         assert_eq!(Sampler::from_name("nonsense", None), None);
+    }
+
+    #[test]
+    fn a_handle_changes_later_decisions() {
+        let handle = SamplerHandle::new(Sampler::AlwaysOn);
+        assert!(handle.should_sample(None, TraceId::random()));
+        handle.set(Sampler::AlwaysOff);
+        assert!(!handle.should_sample(None, TraceId::random()));
+        assert_eq!(handle.get(), Sampler::AlwaysOff);
+        handle.set(Sampler::AlwaysOn);
+        assert!(handle.should_sample(None, TraceId::random()));
+    }
+
+    #[test]
+    fn two_handles_on_one_thread_keep_their_own_samplers() {
+        let on = SamplerHandle::new(Sampler::AlwaysOn);
+        let off = SamplerHandle::new(Sampler::AlwaysOff);
+        for _ in 0..3 {
+            assert!(on.should_sample(None, TraceId::random()));
+            assert!(!off.should_sample(None, TraceId::random()));
+        }
+    }
+
+    #[test]
+    fn other_threads_see_a_change_at_their_next_span() {
+        let handle = SamplerHandle::new(Sampler::AlwaysOn);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (done, result) = std::sync::mpsc::channel();
+        let h = handle.clone();
+        let thread = std::thread::spawn(move || {
+            let before = h.should_sample(None, TraceId::random());
+            wait.recv().unwrap();
+            let after = h.should_sample(None, TraceId::random());
+            done.send((before, after)).unwrap();
+        });
+        // Let the thread cache `AlwaysOn` first.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        handle.set(Sampler::AlwaysOff);
+        go.send(()).unwrap();
+        assert_eq!(result.recv().unwrap(), (true, false));
+        thread.join().unwrap();
     }
 }

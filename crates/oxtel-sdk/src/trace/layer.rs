@@ -18,7 +18,7 @@ use crate::id::{SpanId, TraceId};
 use crate::trace::data::{Event, Link, Scope, SpanData, SpanKind, Status};
 use crate::trace::mapping::{EventMapping, MappedSpan};
 use crate::trace::processor::SpanProcessor;
-use crate::trace::sampler::Sampler;
+use crate::trace::sampler::SamplerSource;
 use crate::value::{KeyValue, Value, int_value, upsert};
 
 /// How many attributes, events and links a span keeps. More are dropped and
@@ -69,7 +69,7 @@ pub(crate) struct Shared {
     /// Whether a processor takes finished spans. Without one, spans keep
     /// their ids, for log records and propagation, and record nothing else.
     pub(crate) records: bool,
-    pub(crate) sampler: Sampler,
+    pub(crate) sampler: SamplerSource,
     pub(crate) limits: SpanLimits,
     pub(crate) span_events: bool,
     pub(crate) error_events_to_status: bool,

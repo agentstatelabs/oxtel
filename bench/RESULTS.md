@@ -35,6 +35,21 @@ Median from criterion, with its 95% confidence interval. "vs oxtel" above 1 mean
 - **Unsampled spans are nearly free with oxtel**: about 29 ns over `tracing` alone. oxtel decides to sample when a span starts and records nothing for unsampled spans. `tracing-opentelemetry` builds the span either way.
 - **"Current span context"** is what propagation and exemplars read on every use.
 
+### A sampler that can change
+
+A `SamplerHandle` lets a program change the sampler while it runs, as OpAMP's remote configuration does. Each span start then reads a version number, and its thread rereads the sampler only after a change. A provider built without a handle reads its fixed sampler as before.
+
+Measured on 2026-12-05, interleaved, median of three rounds. The first two rows compare main with the branch that added the handle, for a provider with a fixed sampler. The last two compare a fixed sampler with a handle in the same build:
+
+| Workload | Before | After |
+|---|---|---|
+| Span with 3 fields, fixed sampler | 169.7 ns | 166.5 ns |
+| Same, not sampled | 62.9 ns | 63.3 ns |
+| **Span with 3 fields, through a handle** | 166.8 ns (fixed) | 167.5 ns |
+| **Same, not sampled** | 63.0 ns (fixed) | 64.3 ns |
+
+So a fixed sampler costs what it did, and a handle adds about 1 ns to a span start.
+
 ## Metrics: cost per measurement
 
 | Workload | oxtel | opentelemetry_sdk | metrics-exporter-prometheus |
