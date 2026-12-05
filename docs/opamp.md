@@ -1,6 +1,6 @@
 # oxtel-opamp: design
 
-_Proposed 2026-12-05. [DESIGN.md](../DESIGN.md) decided on a client of our own (open question 5). This note settles how it works before any code is written._
+_Agreed 2026-12-05. [DESIGN.md](../DESIGN.md) decided on a client of our own (open question 5). This note settles how it works before any code is written._
 
 [OpAMP](https://github.com/open-telemetry/opamp-spec) lets a server see which programs are running and change some of their settings while they run. oxtel's client reports what the program is and whether its telemetry is getting through. It accepts three settings from the server and applies them without a restart: sampling, log levels and which signals are exported.
 
@@ -13,9 +13,9 @@ _Proposed 2026-12-05. [DESIGN.md](../DESIGN.md) decided on a client of our own (
 
 ## Transport
 
-- **Plain HTTP first.** The client POSTs `AgentToServer` as `application/x-protobuf`, with a gzipped body over a size threshold, and reads `ServerToAgent` from the response. It polls every 30 s, or at the server's heartbeat interval. It sends an `OpAMP-Instance-UID` header.
+- **Plain HTTP by default.** The client POSTs `AgentToServer` as `application/x-protobuf`, with a gzipped body over a size threshold, and reads `ServerToAgent` from the response. It polls every 30 s, or at the server's heartbeat interval. It sends an `OpAMP-Instance-UID` header.
   - This needs nothing beyond what `oxtel-otlp`'s `http-proto` feature already uses: ureq, rustls, prost and flate2.
-- **WebSocket second, behind a `websocket` feature,** for `ws://` and `wss://` endpoints. Each frame is a varint header of 0 (the byte `0x00`) followed by the protobuf. This adds one new dependency, `tungstenite` (synchronous, no async runtime), so it comes second, once that dependency is agreed.
+- **WebSocket too, behind a `websocket` feature,** for `ws://` and `wss://` endpoints. Each frame is a varint header of 0 (the byte `0x00`) followed by the protobuf. The server can then push a new config at once instead of waiting for the next poll. This adds one new dependency, `tungstenite` (synchronous, no async runtime). *Agreed 2026-12-05,* along with the variable names above.
 - **One background thread,** `oxtel-opamp`. There's no async runtime, as with the exporters.
   - Throttling follows the spec: on 429 or 503 the client honours `Retry-After`, waiting at least 30 s. Reconnects use exponential backoff with jitter.
   - On shutdown, the guard sends a final `agent_disconnect`.
