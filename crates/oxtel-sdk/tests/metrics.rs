@@ -455,3 +455,57 @@ fn views_change_what_comes_out() {
     assert_eq!(jobs.points.len(), 1);
     assert_eq!(jobs.points[0].value, PointValue::Counter(2));
 }
+
+#[test]
+fn a_contended_histogram_keeps_every_value() {
+    const THREADS: u64 = 16;
+    const PER_THREAD: u64 = 20_000;
+    let provider = provider();
+    let h = metrics::with_local_recorder(
+        &provider.recorder(),
+        || metrics::histogram!("work.duration", "queue" => "busy"),
+    );
+    // Threads recording at once spread over per-thread shards; a collection
+    // merges them back, exactly.
+    std::thread::scope(|s| {
+        for t in 0..THREADS {
+            let h = &h;
+            s.spawn(move || {
+                for i in 0..PER_THREAD {
+                    h.record(((i + t) % 1000) as f64 / 1000.0);
+                }
+            });
+        }
+    });
+    h.record(-1.0);
+    h.record(42.0);
+    let families = provider.collect();
+    let PointValue::Histogram(point) = &family(&families, "work.duration").points[0].value else {
+        panic!("a histogram");
+    };
+    let expected_sum: f64 = (0..THREADS)
+        .flat_map(|t| (0..PER_THREAD).map(move |i| ((i + t) % 1000) as f64 / 1000.0))
+        .sum::<f64>()
+        + 41.0;
+    assert_eq!(
+        point.bucket_counts.iter().sum::<u64>(),
+        THREADS * PER_THREAD + 2
+    );
+    assert!(
+        (point.sum - expected_sum).abs() < 1e-6 * expected_sum,
+        "{} against {expected_sum}",
+        point.sum
+    );
+    assert_eq!((point.min, point.max), (Some(-1.0), Some(42.0)));
+    let mut expected = vec![0u64; point.bounds.len() + 1];
+    for t in 0..THREADS {
+        for i in 0..PER_THREAD {
+            let v = ((i + t) % 1000) as f64 / 1000.0;
+            expected[point.bounds.partition_point(|&b| b < v)] += 1;
+        }
+    }
+    for v in [-1.0, 42.0] {
+        expected[point.bounds.partition_point(|&b| b < v)] += 1;
+    }
+    assert_eq!(point.bucket_counts, expected);
+}

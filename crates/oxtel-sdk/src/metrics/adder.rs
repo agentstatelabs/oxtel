@@ -20,7 +20,7 @@ pub(crate) struct CacheLine<T>(pub(crate) T);
 
 /// How many slots a contended counter spreads over: the machine's
 /// parallelism, rounded up to a power of two, at most 64.
-fn slot_count() -> usize {
+pub(crate) fn slot_count() -> usize {
     static COUNT: OnceLock<usize> = OnceLock::new();
     *COUNT.get_or_init(|| {
         std::thread::available_parallelism()
@@ -40,7 +40,7 @@ const UNSET: u32 = u32::MAX;
 /// This thread's probe: at first, the order the thread first added in, so
 /// up to a slot array's worth of threads each get a slot of their own.
 #[inline]
-fn probe() -> usize {
+pub(crate) fn probe() -> usize {
     PROBE.with(|p| {
         let probe = p.get();
         if probe != UNSET {
@@ -56,7 +56,7 @@ fn probe() -> usize {
 /// Move this thread to another slot, after colliding with another thread on
 /// its own: the next step of a xorshift sequence.
 #[cold]
-fn move_probe() -> usize {
+pub(crate) fn move_probe() -> usize {
     PROBE.with(|p| {
         let mut x = match p.get() {
             0 | UNSET => 0x9e37_79b9,

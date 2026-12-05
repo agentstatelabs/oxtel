@@ -43,10 +43,12 @@ Median from criterion, with its 95% confidence interval. "vs oxtel" above 1 mean
 | Histogram, cached handle | **5.1 ns** | 8.9 ns (1.76×) | 9.1 ns (1.80×) |
 | Counter, 8 threads on one series | **0.40–0.58 ns** | 20.4–65.1 ns | 44.8–76.9 ns |
 | Counter, 64 threads on one series | **0.15 ns** | 10.8 ns (74×) | 23.7 ns (162×) |
+| Histogram, 8 threads on one series | **0.87 ns** | 38.4 ns (44×) | 54.8 ns (63×) |
 
 - **"Attributes on each call"** is the common pattern: `counter!("requests", "route" => r).increment(1)`, or `counter.add(1, &attrs)`. It includes looking the series up.
 - **8 threads on one series** is the wall time for all eight threads' increments, divided by the number of increments. The ranges cover the runs on 2026-10-09 and three more on 2026-10-10, made while the machine was busy with other work. oxtel counters stay one atomic until threads actually contend for them. Then they spread across per-thread slots, each on its own cache line, and reading sums the slots. Under contention that makes an increment **35–190× cheaper** than the alternatives: 35–160× against the official SDK, and 77–190× against metrics-exporter-prometheus. The low ends pair oxtel's slowest run with each alternative's fastest, so no run has come closer. An uncontended counter keeps a single atomic and costs no extra memory. Before this change, oxtel took about 30 ns here and the official SDK swung between 20 and 51 ns.
 - **64 threads on one series** (added 2026-12-05, one run) is many more threads than cores, as in a big worker pool or tokio's blocking pool.
+- **Histogram, 8 threads on one series** (added 2026-12-05, median of three runs) is measured as the counter case is. Histograms adapt to contention the same way: see below.
 
 ### Threads that collide on a slot
 
@@ -68,6 +70,22 @@ Measured on 2026-12-05, before and after, interleaved, median of three rounds:
 - **The uncontended rows run the same code as before.** The cached-handle counter measured 0.07 ns slower in all three rounds, about a third of a clock cycle, which is code layout rather than work.
 
 **Exemplars** (oxtel only, since the official Rust SDK doesn't record them): a histogram recorded inside a sampled span costs 6.1 ns with exemplars off and 54.9 ns with them on. The difference is reading the span context and timestamping the exemplar. It applies only to measurements inside sampled spans, under the default `trace_based` filter.
+
+### Contended histograms
+
+Until 2026-12, every thread recording into a histogram series updated the same atomics: the bucket's count, and the sum, minimum and maximum, each a compare-and-swap loop that spun while other threads wrote. Under contention oxtel was the slowest of the three. Now a series records into its shared atomics while one thread records at a time; when a thread finds another recording at the same moment, the series grows per-thread shards, each with its own counts, sum, minimum and maximum on cache lines of its own, and a collection merges them (oxtel-perf t-004). The minimum and maximum also write only when a value improves on them.
+
+Measured on 2026-12-05, before and after, interleaved, median of three rounds:
+
+| Workload | Before | After |
+|---|---|---|
+| Histogram, 8 threads on one series | 104.8 ns | **0.87 ns** (120× faster) |
+| Histogram, attributes on each call | 14.30 ns | 13.49 ns |
+| Histogram, cached handle | 4.31 ns | 4.33 ns |
+| Histogram in a sampled span, exemplars off | 4.32 ns | 4.32 ns |
+| Histogram in a sampled span, exemplars on | 40.5 ns | 40.0 ns |
+
+A series that's never contended keeps its single set of atomics and costs no extra memory.
 
 ## Logs: cost per event on the instrumented thread
 
@@ -119,7 +137,7 @@ Reading these:
 Phase 0's gate was "oxtel equal or better on overhead". It passes.
 
 - **Traces:** oxtel is better in every case, by 1.5 to 7 times.
-- **Metrics:** better or equal everywhere. The one gap, a contended series, is closed by contention-adaptive counters.
+- **Metrics:** better or equal everywhere. The one gap, a contended series, is closed by contention-adaptive counters and, since 2026-12, histograms.
 - **End to end:** more throughput, less CPU, bounded memory.
 - **Logs** (added after Phase 0): at parity for a bare event, and 1.6× faster for an event inside a span.
 
@@ -129,7 +147,7 @@ Phase 0's gate was "oxtel equal or better on overhead". It passes.
 
 ## Follow-ups
 
-- **Contended histograms.** Only counters spread out under contention. A histogram's bucket counts and running sum are still one set of atomics shared by every thread.
+- **Contended exponential histograms.** An exponential histogram series still records under one lock, so it doesn't spread out under contention as explicit-bucket histograms now do.
 - **A cheaper exemplar timestamp**, for example a coarse clock.
 - **Run these in CI on fixed hardware** to catch regressions. Shared CI runners are too noisy for absolute numbers.
 
