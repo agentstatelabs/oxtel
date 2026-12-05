@@ -46,6 +46,7 @@ pub struct Builder {
     metric_hooks: Vec<Hook<MeterProviderBuilder>>,
     env_exporters: bool,
     pull_metrics: bool,
+    prometheus: Option<String>,
     sdk_metrics: bool,
     shutdown_timeout: Duration,
     local: Local,
@@ -74,6 +75,7 @@ impl Default for Builder {
             metric_hooks: Vec::new(),
             env_exporters: true,
             pull_metrics: false,
+            prometheus: None,
             sdk_metrics: false,
             shutdown_timeout: Duration::from_secs(5),
             local: Local::Auto,
@@ -202,9 +204,22 @@ impl Builder {
     }
 
     /// Record metrics even when no exporter wants them, to serve
-    /// `/metrics` yourself from [`Guard::meter_provider`].
+    /// `/metrics` yourself: [`Guard::prometheus_exporter`] renders them.
     pub fn with_pull_metrics(mut self) -> Self {
         self.pull_metrics = true;
+        self
+    }
+
+    /// Serve metrics for Prometheus to scrape at `addr`, such as
+    /// `localhost:9464` or, in a container, `0.0.0.0:9464`, from oxtel's
+    /// built-in endpoint, as `OTEL_METRICS_EXPORTER=prometheus` does. A
+    /// host name is served on every address it resolves to.
+    ///
+    /// This address wins over `OTEL_EXPORTER_PROMETHEUS_HOST` and
+    /// `OTEL_EXPORTER_PROMETHEUS_PORT`, and over a configuration file's:
+    /// one endpoint runs. [`Guard::prometheus_addrs`] says where.
+    pub fn with_prometheus(mut self, addr: impl Into<String>) -> Self {
+        self.prometheus = Some(addr.into());
         self
     }
 
@@ -472,44 +487,58 @@ impl Builder {
         let traces = b.build();
 
         let mut prometheus = None;
-        let metrics = (!readers.is_empty() || !self.metric_hooks.is_empty() || self.pull_metrics)
-            .then(|| {
-                let mut b = MeterProvider::builder().with_resource(resource.clone());
-                if let Some(filter) = exemplar_filter {
-                    b = b.with_exemplar_filter(filter);
+        let programmed_endpoint = self.prometheus;
+        let metrics = (!readers.is_empty()
+            || !self.metric_hooks.is_empty()
+            || self.pull_metrics
+            || programmed_endpoint.is_some())
+        .then(|| {
+            let mut b = MeterProvider::builder().with_resource(resource.clone());
+            if let Some(filter) = exemplar_filter {
+                b = b.with_exemplar_filter(filter);
+            }
+            if let Some(limit) = cardinality_limit {
+                b = b.with_cardinality_limit(limit);
+            }
+            for view in views {
+                b = b.with_view(view);
+            }
+            let mut pull = Vec::new();
+            for reader in readers {
+                match reader {
+                    Reader::Periodic(sink, config) => {
+                        b = b.with_periodic_exporter_config(sink, config);
+                    }
+                    Reader::Prometheus { addr, options } => pull.push((addr, options)),
                 }
-                if let Some(limit) = cardinality_limit {
-                    b = b.with_cardinality_limit(limit);
-                }
-                for view in views {
-                    b = b.with_view(view);
-                }
-                let mut pull = Vec::new();
-                for reader in readers {
-                    match reader {
-                        Reader::Periodic(sink, config) => {
-                            b = b.with_periodic_exporter_config(sink, config);
-                        }
-                        Reader::Prometheus { addr, options } => pull.push((addr, options)),
+            }
+            for hook in self.metric_hooks {
+                b = hook(b);
+            }
+            let meters = b.build();
+            // One endpoint: at the program's address if it gave one,
+            // with the environment's or file's options if they ask too.
+            let endpoint = pull.into_iter().next();
+            let endpoint = match programmed_endpoint {
+                Some(addr) => Some((addr, endpoint.map(|(_, o)| o).unwrap_or_default())),
+                None => endpoint,
+            };
+            if let Some((addr, options)) = endpoint {
+                let exporter =
+                    PrometheusExporter::new(meters.clone(), resource.clone()).with_options(options);
+                match PrometheusServer::serve(addr.as_str(), exporter) {
+                    Ok(server) => prometheus = Some(server),
+                    Err(e) => {
+                        warnings.push(format!("couldn't serve Prometheus metrics on {addr}: {e}"))
                     }
                 }
-                for hook in self.metric_hooks {
-                    b = hook(b);
-                }
-                let meters = b.build();
-                if let Some((addr, options)) = pull.into_iter().next() {
-                    let exporter = PrometheusExporter::new(meters.clone(), resource.clone())
-                        .with_options(options);
-                    match PrometheusServer::serve(addr.as_str(), exporter) {
-                        Ok(server) => prometheus = Some(server),
-                        Err(e) => warnings
-                            .push(format!("couldn't serve Prometheus metrics on {addr}: {e}")),
-                    }
-                }
-                meters
-            });
+            }
+            meters
+        });
         if let Some(server) = &prometheus {
-            summary.metrics.push(Dest::Prometheus(server.local_addr()));
+            summary
+                .metrics
+                .push(Dest::Prometheus(server.local_addrs().to_vec()));
         }
         let grpc_port = [&summary.traces, &summary.metrics, &summary.logs]
             .into_iter()

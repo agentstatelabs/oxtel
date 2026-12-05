@@ -64,6 +64,7 @@ What arrives at the collector is the same: OTLP metrics under the same names and
 
 - **Fewer span attributes.** tracing-opentelemetry records each span's source location, thread, and busy and idle times by default. oxtel records the span's own fields, and its name, kind and status.
 - **Log records too.** oxtel turns each event into a log record as well as a span event, as the tracing appender does, with no bridge to set up.
+- **Error events fail their span, as before.** An `error`-level event inside a span, such as the one `#[instrument(err)]` records, marks the span as failed, as tracing-opentelemetry's `error_events_to_status` does by default. Its description is the event's `error` field. `with_error_events_to_status(false)` on the trace pipeline turns this off, as in `oxtel::builder().with_traces(|t| t.with_error_events_to_status(false))`. oxtel keeps such an event as an ordinary event, though, where tracing-opentelemetry renames it `exception`.
 
 ## How it's checked
 

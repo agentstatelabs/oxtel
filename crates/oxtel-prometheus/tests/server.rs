@@ -1,7 +1,7 @@
 //! The built-in `/metrics` endpoint, over real sockets.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use oxtel_prometheus::{PrometheusExporter, PrometheusServer};
@@ -98,4 +98,76 @@ fn dropping_the_server_stops_it() {
     let addr = server.local_addr();
     drop(server);
     assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err());
+}
+
+fn exporter() -> PrometheusExporter {
+    let meters = MeterProvider::builder().build();
+    metrics::with_local_recorder(&meters.recorder(), || {
+        metrics::counter!("jobs.done").increment(1);
+    });
+    PrometheusExporter::for_provider(&meters)
+}
+
+fn scrapes(addr: SocketAddr) -> bool {
+    send(addr, b"GET /metrics HTTP/1.1\r\n\r\n").contains("jobs_done_total")
+}
+
+#[test]
+fn a_host_name_is_served_on_every_address_it_resolves_to() {
+    // On macOS `localhost` resolves to [::1] first, and a scraper pointed
+    // at 127.0.0.1 used to be refused.
+    let server = PrometheusServer::serve("localhost:0", exporter()).unwrap();
+    let port = server.local_addr().port();
+    let mut resolved: Vec<SocketAddr> = ("localhost", port).to_socket_addrs().unwrap().collect();
+    resolved.dedup();
+    // Where IPv6 is off, [::1] can't be bound and is skipped.
+    resolved.retain(|a| a.is_ipv4() || TcpListener::bind((a.ip(), 0)).is_ok());
+    let mut served = server.local_addrs().to_vec();
+    served.sort();
+    resolved.sort();
+    assert_eq!(served, resolved, "every address, all on one port");
+    for addr in server.local_addrs() {
+        assert!(scrapes(*addr), "{addr} answers");
+    }
+}
+
+#[test]
+fn both_loopback_addresses_answer_where_ipv6_is_on() {
+    let v4: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let v6: SocketAddr = "[::1]:0".parse().unwrap();
+    let ipv6 = TcpListener::bind(v6).is_ok();
+    let server = PrometheusServer::serve(&[v6, v4][..], exporter()).unwrap();
+    let port = server.local_addr().port();
+    assert!(scrapes(SocketAddr::new(v4.ip(), port)), "127.0.0.1");
+    if ipv6 {
+        assert_eq!(server.local_addrs().len(), 2);
+        assert!(scrapes(SocketAddr::new(v6.ip(), port)), "[::1]");
+    }
+    let addrs = server.local_addrs().to_vec();
+    drop(server);
+    for addr in addrs {
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err(),
+            "{addr} stopped"
+        );
+    }
+}
+
+#[test]
+fn an_address_in_use_is_skipped_but_none_bound_is_an_error() {
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken_addr = taken.local_addr().unwrap();
+    let free: SocketAddr = "127.0.0.2:0".parse().unwrap();
+    // 127.0.0.2 is loopback on Linux but not configured by default on macOS.
+    if TcpListener::bind(free).is_ok() {
+        let server = PrometheusServer::serve(&[taken_addr, free][..], exporter()).unwrap();
+        assert_eq!(server.local_addrs().len(), 1);
+        assert_eq!(server.local_addr().ip(), free.ip());
+    }
+    let error = PrometheusServer::serve(taken_addr, exporter())
+        .err()
+        .expect("the only address is in use");
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    let nothing: &[SocketAddr] = &[];
+    assert!(PrometheusServer::serve(nothing, exporter()).is_err());
 }

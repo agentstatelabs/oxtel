@@ -23,7 +23,7 @@ From a checkout of [the repository](https://github.com/agentstatelabs/oxtel):
 
 <Example file="examples/prometheus.rs" doc="bash" />
 
-oxtel's startup line says where the endpoint is listening. The program runs until it's stopped. With nothing to send, stopping it at any moment loses nothing but the values since the last scrape, which is how Prometheus works anyway.
+oxtel's startup line says where the endpoint is listening. A host name is served on every address it resolves to, so with the default, `localhost`, both `127.0.0.1` and `[::1]` answer, whichever one the scraper tries. The program runs until it's stopped. With nothing to send, stopping it at any moment loses nothing but the values since the last scrape, which is how Prometheus works anyway.
 
 ## What a scrape shows
 
@@ -48,9 +48,11 @@ Prometheus asks for OpenMetrics, and gets it, with `# UNIT` lines, and exemplars
 | `OTEL_EXPORTER_PROMETHEUS_PORT` | the port: `9464` by default |
 | `OTEL_SERVICE_NAME` | the program's name, as `target_info` shows it |
 
+To turn the endpoint on from the program instead, build oxtel with `oxtel::builder().with_prometheus("localhost:9464")`, or `"0.0.0.0:9464"` in a container. That address wins over the variables above, and over a configuration file's.
+
 ## With a web server of your own
 
-A program that already serves HTTP, such as an axum service, can serve `/metrics` on its own port instead, beside its routes. `oxtel_tower::MetricsService` is a tower service that answers each request with a scrape, rendered by an `oxtel::prometheus::PrometheusExporter` made from the guard's meter provider. Build oxtel with `oxtel::builder().with_pull_metrics()`, so it keeps metrics without an exporter of its own. See [its documentation](https://docs.rs/oxtel-tower).
+A program that already serves HTTP, such as an axum service, can serve `/metrics` on its own port instead, beside its routes. `oxtel_tower::MetricsService` is a tower service that answers each request with a scrape, rendered by the `oxtel::prometheus::PrometheusExporter` that the guard's `prometheus_exporter()` returns. Build oxtel with `oxtel::builder().with_pull_metrics()`, so it keeps metrics without an exporter of its own. See [its documentation](https://docs.rs/oxtel-tower).
 
 ## For production
 

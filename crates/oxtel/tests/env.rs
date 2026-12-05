@@ -203,6 +203,94 @@ fn the_summary_names_each_destination() {
 }
 
 #[test]
+fn a_program_can_turn_the_prometheus_endpoint_on() {
+    if in_child() {
+        let telemetry = oxtel::builder()
+            .with_prometheus("localhost:0")
+            .build()
+            .expect("build");
+        let env_port: u16 = std::env::var("ENV_PORT").unwrap().parse().unwrap();
+        let guard = telemetry.guard();
+        let addrs = guard.prometheus_addrs();
+        assert!(!addrs.is_empty());
+        assert_eq!(guard.prometheus_addr(), Some(addrs[0]));
+        let port = addrs[0].port();
+        assert_ne!(port, env_port, "the program's address wins");
+        assert!(
+            addrs
+                .iter()
+                .all(|a| a.port() == port && a.ip().is_loopback())
+        );
+        assert!(
+            addrs.iter().any(|a| a.is_ipv4()),
+            "127.0.0.1 answers too: {addrs:?}"
+        );
+        let urls: Vec<String> = addrs
+            .iter()
+            .map(|a| format!("http://{a}/metrics"))
+            .collect();
+        assert!(
+            telemetry.summary().contains(&format!(
+                "metrics: a Prometheus scrape endpoint at {}",
+                urls.join(" and ")
+            )),
+            "{}",
+            telemetry.summary()
+        );
+        metrics::with_local_recorder(telemetry.recorder().unwrap(), || {
+            metrics::counter!("requests.handled").increment(1);
+        });
+        let response = scrape(port);
+        assert!(response.contains("requests_handled_total"), "{response}");
+        assert!(
+            TcpStream::connect(("127.0.0.1", env_port)).is_err(),
+            "one endpoint"
+        );
+        return;
+    }
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    child(
+        "a_program_can_turn_the_prometheus_endpoint_on",
+        &[
+            ("OTEL_METRICS_EXPORTER", "prometheus"),
+            ("OTEL_EXPORTER_PROMETHEUS_HOST", "127.0.0.1"),
+            ("OTEL_EXPORTER_PROMETHEUS_PORT", &port),
+            ("ENV_PORT", &port),
+        ],
+    );
+}
+
+#[test]
+fn pull_metrics_come_with_an_exporter_to_serve() {
+    if in_child() {
+        let telemetry = oxtel::builder()
+            .with_pull_metrics()
+            .with_default_service_name("pull")
+            .build()
+            .expect("build");
+        assert_eq!(telemetry.guard().prometheus_addr(), None);
+        assert!(telemetry.guard().prometheus_addrs().is_empty());
+        metrics::with_local_recorder(telemetry.recorder().unwrap(), || {
+            metrics::counter!("jobs.done").increment(2);
+        });
+        let exporter = telemetry
+            .guard()
+            .prometheus_exporter()
+            .expect("a metrics pipeline");
+        let (_, body) = exporter.render(None);
+        assert!(body.contains("jobs_done_total"), "{body}");
+        assert!(body.contains("service_name=\"pull\""), "{body}");
+        return;
+    }
+    child("pull_metrics_come_with_an_exporter_to_serve", &[]);
+}
+
+#[test]
 fn the_environment_moves_or_reshapes_local_logs() {
     if in_child() {
         let _guard = oxtel::builder().install().expect("install");

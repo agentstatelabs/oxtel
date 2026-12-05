@@ -37,7 +37,8 @@ impl Kind {
 pub(crate) enum Dest {
     /// An exporter, as it describes itself.
     Exporter(String),
-    Prometheus(SocketAddr),
+    /// The built-in Prometheus endpoint, on each of these addresses.
+    Prometheus(Vec<SocketAddr>),
     /// Whatever the program's own hooks set up.
     Program,
     /// Metrics kept for the program to serve itself, from
@@ -70,8 +71,12 @@ impl Dest {
     fn describe(&self) -> String {
         match self {
             Dest::Exporter(destination) => destination.clone(),
-            Dest::Prometheus(addr) => {
-                format!("a Prometheus scrape endpoint at http://{addr}/metrics")
+            Dest::Prometheus(addrs) => {
+                let urls: Vec<String> = addrs
+                    .iter()
+                    .map(|addr| format!("http://{addr}/metrics"))
+                    .collect();
+                format!("a Prometheus scrape endpoint at {}", urls.join(" and "))
             }
             Dest::Program => "the program's own setup".into(),
             Dest::Pull => "kept for the program to serve, e.g. at /metrics".into(),
@@ -174,7 +179,7 @@ mod tests {
         let summary = Summary {
             local: Some("standard error, as text".into()),
             traces: vec![otlp("/v1/traces"), Dest::Exporter("standard output".into())],
-            metrics: vec![Dest::Prometheus("127.0.0.1:9464".parse().unwrap())],
+            metrics: vec![Dest::Prometheus(vec!["127.0.0.1:9464".parse().unwrap()])],
             ..Summary::default()
         };
         assert_eq!(
