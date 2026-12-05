@@ -10,6 +10,8 @@ _Phase 0, measured 2026-10-09._
 
 **Environment:** Apple M4 Pro (10 performance and 4 efficiency cores), 24 GiB RAM, macOS 26.6.2, rustc 1.94.1, release builds. It's a laptop with other work running, so absolute numbers vary; the comparisons hold across repeated runs except where noted.
 
+**Measured on 2026-12-05:** the 64-thread counter and 8-thread histogram rows, and the sections on threads that collide, contended histograms and what was tried and not kept, ran on an Apple M5 Max (18 cores), 36 GiB RAM, macOS 27.2.1, rustc 1.94.1. Compare them with each other, not with the Phase 0 rows.
+
 ## Making it fair
 
 - **Same work.** `tracing-opentelemetry` is told not to record what oxtel doesn't: source locations, thread ids, busy/idle timings. Both record span names, fields, events and parent links.
