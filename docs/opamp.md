@@ -1,6 +1,6 @@
 # oxtel-opamp: design
 
-_Agreed 2026-12-05. [DESIGN.md](../DESIGN.md) decided on a client of our own (open question 5). This note settles how it works before any code is written._
+_Agreed 2026-12-05. [DESIGN.md](../DESIGN.md) decided on a client of our own (open question 5). This note settled how it works before any code was written; where the code differs, the note now says so. The guide's [remote configuration](https://oxtel.agentstatelabs.com/guide/opamp/) page is for users._
 
 [OpAMP](https://github.com/open-telemetry/opamp-spec) lets a server see which programs are running and change some of their settings while they run. oxtel's client reports what the program is and whether its telemetry is getting through. It accepts three settings from the server and applies them without a restart: sampling, log levels and which signals are exported.
 
@@ -55,11 +55,13 @@ signals: { traces: true, metrics: true, logs: false }
 How each setting is applied live, without `unsafe` or new dependencies in the SDK:
 
 - **Sampler:** a `SamplerHandle` from the `TracerProvider`. Spans started after a change use the new sampler. Spans already started keep their decision. Today each span start reads the sampler directly. The handle adds a check of a version number to the start of every span, and the cached `Arc<Sampler>` is reloaded only when that number changes. It ships only if the span benchmarks in `bench/RESULTS.md` stay within noise.
-- **Filters:** `tracing_subscriber::reload` around the per-layer `Targets` filters for traces, logs and local output. A reload rebuilds `tracing`'s interest cache, so the steady state costs nothing.
+- **Filters:** a reloadable filter around each layer's directives, for traces, logs and local output. A reload rebuilds `tracing`'s interest cache, so callsites the filters always or never enable cost nothing.
+  - *As built:* oxtel's own filter rather than `tracing_subscriber::reload`, which takes a read lock (a shared atomic write) on every span's entry and exit and every event the layers disagree on. Each thread keeps the filter it last used with its version, as the sampler handle does, so a decision costs one atomic load more than a fixed filter. Only a program with OpAMP on has it.
 - **Signals:**
   - Traces off means the `AlwaysOff` sampler, so spans keep their ids for log lines.
   - Logs off means the logs filter is `off`.
   - Metrics off means the periodic reader skips exporting while measurements keep accumulating, so cumulative totals stay right when it comes back on. A Prometheus endpoint keeps answering.
+  - *As built:* the switch wraps the exporters oxtel sets up from the environment or a configuration file. Exporters a program adds in a `with_metrics` hook aren't switched, and a sampler a `with_traces` hook sets gives way to the handle.
 
 ## Testing
 
@@ -69,6 +71,7 @@ How each setting is applied live, without `unsafe` or new dependencies in the SD
 - **Against the reference server:**
   - A new CI job builds opamp-go's example server from a pinned tag and runs it with `-no-tls`. OpAMP is on `:4320/v1/opamp`, its UI on `:4321`.
   - The job runs an example program with the client. It checks that the agent and its description appear on the UI's agent page.
+  - *As built:* `examples/opamp/check.sh`, over a WebSocket. The example server forgets an agent when its connection closes, which over plain HTTP is after every request, so a second instance over HTTP is checked in the server's log instead: its description, health, `APPLIED` status and effective config.
   - It pushes a config through the UI's `/save_config` and checks that the status turns `APPLIED`, the effective config changes, and the program's exported spans follow the new sampler.
   - The job gates merges once it's added to branch protection.
 

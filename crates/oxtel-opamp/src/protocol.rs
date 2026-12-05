@@ -245,9 +245,7 @@ impl Protocol {
             return None;
         }
         let result = config_document(remote.config)
-            .and_then(|document| {
-                RemoteConfig::parse(&document).map_err(|e| format!("the configuration {e}"))
-            })
+            .and_then(|document| RemoteConfig::parse(&document))
             .and_then(|config| self.agent.apply(&config));
         self.remote_status = match &result {
             Ok(()) => proto::RemoteConfigStatus {

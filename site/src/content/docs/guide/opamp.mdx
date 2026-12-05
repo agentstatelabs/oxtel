@@ -1,0 +1,78 @@
+---
+title: Remote configuration with OpAMP
+description: Let a management server see which programs are running and change their sampling, log levels and signals while they run, without a restart.
+---
+
+import Example from '../../../components/Example.astro';
+
+[OpAMP](https://opentelemetry.io/docs/specs/opamp/) is OpenTelemetry's protocol for managing telemetry from a central server. With it, oxtel tells the server what the program is and whether its telemetry is getting through. The server can then change three things while the program runs:
+
+- which traces are sampled;
+- which spans and events are recorded (the filters);
+- which signals are exported.
+
+Nothing else can change remotely. Endpoints, headers, credentials and exporters stay as the program set them, so a server can't redirect telemetry or read secrets.
+
+## Turning it on
+
+OpAMP needs oxtel's `opamp` feature, which is off by default. With `opamp-websocket` instead, a `ws://` or `wss://` server can push a change the moment it's made. Over plain HTTP, the program asks the server for news every 30 seconds, or as often as the server says.
+
+<Example file="examples/opamp.rs" doc="toml" />
+
+The client starts when an endpoint is set: `with_opamp` in code, or `OXTEL_OPAMP_ENDPOINT`, which wins.
+
+<Example file="examples/opamp.rs" region="setup" title="examples/opamp.rs" />
+
+- **Headers:** `OXTEL_OPAMP_HEADERS` adds headers to every request, such as `authorization=Bearer%20abc`, in the same form as `OTEL_EXPORTER_OTLP_HEADERS`.
+- **TLS:** `https` and `wss` use the same TLS files as OTLP: `OTEL_EXPORTER_OTLP_CERTIFICATE`, and `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` with `OTEL_EXPORTER_OTLP_CLIENT_KEY` for mutual TLS.
+- **The startup line** ends with `remote configuration: the OpAMP server at …`, so it's clear when a server can change things.
+- **No server, no harm.** A server that can't be reached is tried again, backing off up to two minutes, and the log says so once. Telemetry carries on as configured.
+
+## What the server sees
+
+- **The program**, from its resource:
+  - `service.name`, `service.namespace`, `service.version` and `service.instance.id` identify it;
+  - the rest describes where it runs: host, OS, process.
+
+  The instance's id in OpAMP is its `service.instance.id`, so the server and your telemetry name it the same way.
+- **Its health.** Each pipeline that exports (`traces`, `metrics`, `logs`) has its counts of items exported, failed and dropped. A pipeline whose exports all failed since the last report is down, and the program is down with it.
+- **The settings in force,** in the same form as a configuration (below).
+- **How the last configuration went:** applied, or failed with the reason.
+
+## The configuration
+
+The server sends a short YAML (or JSON) document:
+
+```yaml
+sampler: parentbased_traceidratio   # an OTEL_TRACES_SAMPLER value
+sampler_arg: 0.25                   # its OTEL_TRACES_SAMPLER_ARG
+traces_filter: info,my_app=debug    # RUST_LOG-style directives
+logs_filter: warn
+signals: { traces: true, metrics: true, logs: false }
+```
+
+- **A setting left out goes back to the program's own.** So an empty document undoes every remote change.
+- **All or nothing.** An unknown key, a bad value or a filter that doesn't parse fails the whole document. The program keeps its settings, and the server is told why.
+- **`logs_filter`** also sets which events become local log lines, unless the program gave local output a filter of its own with `with_local_logs_filter`.
+- **Signals off:**
+  - Traces off samples nothing, so spans still give log lines their trace ids.
+  - Logs off exports no log records; local lines carry on.
+  - Metrics off stops the periodic exporters while measurements keep adding up, so totals are right when they come back on. A Prometheus endpoint keeps answering.
+
+Exporters a program adds with `with_metrics` aren't switched off. A sampler set in a `with_traces` hook gives way to the one OpAMP controls.
+
+## Trying it
+
+opamp-go's example server is OpenTelemetry's reference OpAMP server. In its `internal/examples` directory, `go run ./server -no-tls` takes OpAMP on port 4320 and lists the programs reporting to it at http://localhost:4321. Then run the example:
+
+```bash
+OTEL_TRACES_EXPORTER=console cargo run -p oxtel-examples --example opamp
+```
+
+The service shows up on the server's page with its attributes, its health and the settings in force. Type `sampler: always_off` into its configuration and send it, and the spans stop at once; `logs_filter: warn`, and only the warnings are left; send nothing, and the service is back as it started. CI does the same on every change, with `examples/opamp/check.sh`.
+
+The example server forgets a program between requests over plain HTTP, so only a `ws://` program stays on its page. The client works over both.
+
+## Without oxtel's builder
+
+The client is its own crate, [`oxtel-opamp`](https://docs.rs/oxtel-opamp). A program that assembles its pipelines by hand implements its `Agent` trait (apply a configuration, report the settings in force and the health) and starts an `OpampClient` with it.

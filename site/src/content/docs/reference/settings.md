@@ -55,8 +55,8 @@ Where and how OTLP exporters send. Each of these is also read for one signal, wi
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_HEADERS`</span> | unset | Headers to send, as `key=value` pairs separated by commas, such as `Authorization=Bearer <token>`. Values may be percent-encoded. Over gRPC they're sent as metadata. A signal's own headers are added to these, replacing any of the same name. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. |
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_COMPRESSION`</span> | none | `gzip` compresses what's sent. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION`. |
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_TIMEOUT`</span> | `10000` | How long each export may take, in milliseconds. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`. |
-| <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_CERTIFICATE`</span> | the bundled root certificates | A PEM file of the certificates to verify the receiver with, in place of the bundled roots. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE`. |
-| <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`</span> | unset | A PEM file with a client certificate to present, for mutual TLS. It needs the key below. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE`. |
+| <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_CERTIFICATE`</span> | the bundled root certificates | A PEM file of the certificates to verify the receiver with, in place of the bundled roots. The general variable applies to an `https` or `wss` OpAMP server too. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE`. |
+| <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`</span> | unset | A PEM file with a client certificate to present, for mutual TLS. It needs the key below. The general variable applies to OpAMP too. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE`. |
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_CLIENT_KEY`</span> | unset | A PEM file with the client certificate's private key. Also per signal, such as `OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY`. |
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE`</span> | `cumulative` | `delta` (or `lowmemory`, the same for oxtel) makes OTLP's counters and histograms report the change since the previous export. Other exporters keep their totals. |
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION`</span> | `explicit_bucket_histogram` | `base2_exponential_bucket_histogram` makes OTLP's histograms exponential. Prometheus scrapes are unchanged. |
@@ -69,6 +69,15 @@ The built-in `/metrics` endpoint, served with `OTEL_METRICS_EXPORTER=prometheus`
 |---|---|---|
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_PROMETHEUS_HOST`</span> | `localhost` | The address to listen on. `0.0.0.0` listens on every interface, as a scraper outside a container needs. |
 | <span data-pagefind-weight="7">`OTEL_EXPORTER_PROMETHEUS_PORT`</span> | `9464` | The port to listen on. |
+
+## OpAMP
+
+A server that sees which programs run and changes their sampling, filters and signals while they run. Needs oxtel's `opamp` feature, which is off by default; `opamp-websocket` adds `ws://` and `wss://` endpoints.
+
+| Variable | Default | What it does |
+|---|---|---|
+| <span data-pagefind-weight="7">`OXTEL_OPAMP_ENDPOINT`</span> | unset: no OpAMP client | The OpAMP server to report to, such as `http://localhost:4320/v1/opamp` or `ws://localhost:4320/v1/opamp`. It overrides `with_opamp`. Over HTTP the client asks for news every 30 s, or as often as the server says; over a WebSocket the server pushes them. |
+| <span data-pagefind-weight="7">`OXTEL_OPAMP_HEADERS`</span> | unset | Headers for every OpAMP request, as `key=value` pairs separated by commas, values percent-encoded, as in `OTEL_EXPORTER_OTLP_HEADERS`. |
 
 ## Sampling and propagation
 

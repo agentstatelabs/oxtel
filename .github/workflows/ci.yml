@@ -48,6 +48,9 @@ jobs:
       - run: cargo clippy -p oxtel-opamp --all-targets --features websocket
       - name: OpAMP over a WebSocket, plain and over TLS
         run: cargo test -p oxtel-opamp --features websocket
+      - run: cargo clippy -p oxtel --all-targets --features opamp
+      - name: A server changes sampling, filters and signals while the program runs
+        run: cargo test -p oxtel --features opamp
       - run: cargo clippy -p oxtel-sql --all-targets --all-features
       - name: oxtel-sql against SQLite and a real PostgreSQL
         run: cargo test -p oxtel-sql --all-features
@@ -161,6 +164,20 @@ jobs:
       - name: Collector logs
         if: always()
         run: docker logs otelcol 2>&1 | tail -100
+
+  # The opamp example against opamp-go's example server, the reference OpAMP
+  # server, built from a pinned tag: the server sees the service, and a
+  # configuration sent from its page is applied at once. See
+  # examples/opamp/check.sh.
+  opamp:
+    runs-on: ubuntu-latest
+    env:
+      OPAMP_GO_VERSION: "v0.25.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The reference server sees the service, and reconfigures it
+        run: examples/opamp/check.sh
 
   # The stack on each of the site's backend pages, sent the worker example's
   # telemetry with the settings the page shows: the backend must have it.

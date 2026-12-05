@@ -97,6 +97,8 @@ pub(crate) struct Summary {
     pub(crate) traces: Vec<Dest>,
     pub(crate) metrics: Vec<Dest>,
     pub(crate) logs: Vec<Dest>,
+    /// The OpAMP server the client reports to, if it runs.
+    pub(crate) opamp: Option<String>,
 }
 
 impl Summary {
@@ -139,6 +141,11 @@ impl Summary {
                 part.push_str(" (set OTEL_EXPORTER_OTLP_ENDPOINT to send them to a collector)");
             }
             parts.push(part);
+        }
+        if let Some(server) = &self.opamp {
+            parts.push(format!(
+                "remote configuration: the OpAMP server at {server}"
+            ));
         }
         parts.join("; ")
     }
@@ -242,6 +249,23 @@ mod tests {
              traces: the program's own setup; \
              metrics: the program's own setup and kept for the program to serve, e.g. at /metrics; \
              logs: not exported"
+        );
+    }
+
+    #[test]
+    fn an_opamp_server_is_named() {
+        let summary = Summary {
+            local: Some("standard error, as JSON".into()),
+            traces: vec![otlp("/v1/traces")],
+            opamp: Some("ws://opamp:4320/v1/opamp".into()),
+            ..Summary::default()
+        };
+        assert_eq!(
+            summary.line(),
+            "log lines: standard error, as JSON; \
+             traces: http://localhost:4318/v1/traces (OTLP); \
+             metrics and logs: not exported; \
+             remote configuration: the OpAMP server at ws://opamp:4320/v1/opamp"
         );
     }
 
