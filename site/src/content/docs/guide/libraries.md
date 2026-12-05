@@ -74,4 +74,5 @@ A program rarely adds these itself:
 - **`oxtel-otlp`**: the OTLP exporters, over HTTP or gRPC, or as JSON lines to a file.
 - **`oxtel-prometheus`**: the Prometheus exposition format, which oxtel's `/metrics` endpoint and oxtel-tower's `MetricsService` serve.
 - **`oxtel-config`**: reads declarative configuration files.
+- **`oxtel-opamp`**: an [OpAMP](https://opentelemetry.io/docs/specs/opamp/) client, which tells a management server what the program is and how its telemetry is doing, and takes the sampler, filters and signals from it while the program runs.
 - **`oxtel-semconv`**: the names in the OpenTelemetry semantic conventions, as Rust constants, for instrumentation of your own.

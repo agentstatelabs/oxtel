@@ -1,7 +1,7 @@
 //! Development tasks:
 //!
-//! - `cargo run -p xtask -- gen-proto` regenerates the OTLP types from the
-//!   vendored `.proto` files, with no `protoc` needed.
+//! - `cargo run -p xtask -- gen-proto` regenerates the OTLP and OpAMP types
+//!   from the vendored `.proto` files, with no `protoc` needed.
 //! - `cargo run -p xtask -- gen-semconv` regenerates `oxtel-semconv` with
 //!   OpenTelemetry Weaver ([`WEAVER_VERSION`], found as `$WEAVER` or `weaver`
 //!   on the path) from the pinned conventions releases.
@@ -52,6 +52,9 @@ const PROTOS: &[&str] = &[
     "opentelemetry/proto/collector/metrics/v1/metrics_service.proto",
     "opentelemetry/proto/collector/logs/v1/logs_service.proto",
 ];
+
+/// The OpAMP definitions oxtel-opamp's types come from, release v0.20.0.
+const OPAMP_PROTOS: &[&str] = &["opamp/v1/anyvalue.proto", "opamp/v1/opamp.proto"];
 
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
@@ -146,17 +149,23 @@ fn workspace_root() -> PathBuf {
 
 fn gen_proto() -> Result<(), Box<dyn std::error::Error>> {
     let root = workspace_root();
-    let include = root.join("crates/oxtel-otlp/proto");
-    let out = root.join("crates/oxtel-otlp/src/proto/gen");
-    std::fs::create_dir_all(&out)?;
-    let descriptors = protox::compile(PROTOS, [&include])?;
-    prost_build::Config::new()
-        .out_dir(&out)
-        // Proto comments become rustdoc, and their indented examples would
-        // run as doctests; the specification is the documentation.
-        .disable_comments(["."])
-        .compile_fds(descriptors)?;
-    println!("generated into {}", out.display());
+    for (protos, crate_dir) in [
+        (PROTOS, "crates/oxtel-otlp"),
+        (OPAMP_PROTOS, "crates/oxtel-opamp"),
+    ] {
+        let include = root.join(crate_dir).join("proto");
+        let out = root.join(crate_dir).join("src/proto/gen");
+        std::fs::create_dir_all(&out)?;
+        let descriptors = protox::compile(protos, [&include])?;
+        prost_build::Config::new()
+            .out_dir(&out)
+            // Proto comments become rustdoc, and their indented examples
+            // would run as doctests; the specification is the
+            // documentation.
+            .disable_comments(["."])
+            .compile_fds(descriptors)?;
+        println!("generated into {}", out.display());
+    }
     Ok(())
 }
 

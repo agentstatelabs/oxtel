@@ -1,0 +1,40 @@
+[package]
+name = "oxtel-opamp"
+description = "An OpAMP client for oxtel: report what the program is and how its telemetry is doing, and take sampling, filters and signals from a management server"
+readme = "../../README.md"
+keywords = ["opentelemetry", "opamp", "telemetry", "remote-config"]
+categories = ["development-tools::debugging", "development-tools::profiling"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+include = ["src/**", "proto/**", "Cargo.toml", "LICENSE"]
+
+[features]
+default = []
+# ws:// and wss:// endpoints: a WebSocket the server can push changes down
+# at once, instead of waiting for the next poll. wss uses the same rustls
+# and bundled roots as https.
+websocket = ["dep:tungstenite", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots"]
+
+[dependencies]
+oxtel-sdk = { path = "../oxtel-sdk", version = "0.4.2" }
+prost = "0.14"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+fastrand = "2.4"
+flate2 = "1.1"
+ureq = { version = "3.4", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-pki-types = { version = "1.12", features = ["std"], optional = true }
+webpki-roots = { version = "1", optional = true }
+yaml-rust2 = { version = "0.13", default-features = false }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+
+[lints]
+workspace = true

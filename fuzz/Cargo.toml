@@ -13,6 +13,7 @@ libfuzzer-sys = "0.4"
 oxtel-sdk = { path = "../crates/oxtel-sdk" }
 oxtel-otlp = { path = "../crates/oxtel-otlp" }
 oxtel-config = { path = "../crates/oxtel-config" }
+oxtel-opamp = { path = "../crates/oxtel-opamp", features = ["websocket"] }
 
 # Its own workspace, so the fuzz build (nightly, sanitizers) never touches
 # the main one.
@@ -57,6 +58,20 @@ bench = false
 [[bin]]
 name = "config_file"
 path = "fuzz_targets/config_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opamp_server_message"
+path = "fuzz_targets/opamp_server_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opamp_remote_config"
+path = "fuzz_targets/opamp_remote_config.rs"
 test = false
 doc = false
 bench = false

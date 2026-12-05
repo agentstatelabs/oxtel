@@ -17,7 +17,8 @@ _Agreed 2026-12-05. [DESIGN.md](../DESIGN.md) decided on a client of our own (op
   - This needs nothing beyond what `oxtel-otlp`'s `http-proto` feature already uses: ureq, rustls, prost and flate2.
 - **WebSocket too, behind a `websocket` feature,** for `ws://` and `wss://` endpoints. Each frame is a varint header of 0 (the byte `0x00`) followed by the protobuf. The server can then push a new config at once instead of waiting for the next poll. This adds one new dependency, `tungstenite` (synchronous, no async runtime). *Agreed 2026-12-05,* along with the variable names above.
 - **One background thread,** `oxtel-opamp`. There's no async runtime, as with the exporters.
-  - Throttling follows the spec: on 429 or 503 the client honours `Retry-After`, waiting at least 30 s. Reconnects use exponential backoff with jitter.
+  - Throttling follows the spec: on 429 or 503, or an `Unavailable` error response, the client honours `Retry-After` (or the response's `RetryInfo`), waiting at least the 30 s the spec recommends. Other failures are retried with exponential backoff from 1 s up to 2 minutes, with jitter.
+  - Heartbeats come every 30 s, or at the interval the server offers in `OpAMPConnectionSettings.heartbeat_interval_seconds`; that is the only connection setting the client takes.
   - On shutdown, the guard sends a final `agent_disconnect`.
 - **Wire types** are generated with prost from a pinned `opamp-spec` release by `xtask`, and checked in, as the OTLP types are.
 
@@ -25,11 +26,11 @@ _Agreed 2026-12-05. [DESIGN.md](../DESIGN.md) decided on a client of our own (op
 
 | Field | Value |
 |---|---|
-| `instance_uid` | The resource's `service.instance.id` as 16 bytes, so OpAMP and the telemetry name the instance the same way. If the server assigns a new uid, the client uses it for OpAMP. |
+| `instance_uid` | The resource's `service.instance.id` as 16 bytes when it's a UUID (oxtel's own always is), so OpAMP and the telemetry name the instance the same way. Otherwise a new UUIDv7. If the server assigns a new uid, the client uses it for OpAMP. |
 | `agent_description.identifying_attributes` | `service.name`, `service.namespace`, `service.version`, `service.instance.id` |
 | `agent_description.non_identifying_attributes` | The rest of the resource: `host.*`, `os.*`, `process.*`, `telemetry.sdk.*`, `deployment.environment.name` |
-| `capabilities` | `ReportsStatus`, `AcceptsRemoteConfig`, `ReportsRemoteConfig`, `ReportsEffectiveConfig`, `ReportsHealth`. It doesn't take packages, connection settings or restart commands. |
-| `health` | Healthy unless a pipeline's last export failed. `last_error` is that failure, as the startup warnings word it. `component_health_map` has `traces`, `metrics` and `logs`, each with its exported and dropped counts as attributes, from the SDK's processor statistics. |
+| `capabilities` | `ReportsStatus`, `AcceptsRemoteConfig`, `ReportsRemoteConfig`, `ReportsEffectiveConfig`, `ReportsHealth`, `ReportsHeartbeat`. It doesn't take packages, connection settings or restart commands. |
+| `health` | Healthy unless a pipeline's exports failed since the last report and none got through. `last_error` says how many items failed. `component_health_map` has `traces`, `metrics` and `logs`, each with its exported, failed and dropped counts as attributes, from the SDK's processor statistics. (The statistics keep counts, not the last error's text, and adding that would change a public struct.) |
 | `effective_config` | The settings in force, in the remote-config format below |
 | `remote_config_status` | The last remote config's hash, and `APPLIED` or `FAILED` with the reason |
 
@@ -48,7 +49,7 @@ signals: { traces: true, metrics: true, logs: false }
 ```
 
 - **A full desired state.** A key that's left out goes back to what the program started with. An empty body undoes every remote change.
-- **All or nothing.** An unknown key, a bad value or a filter that doesn't parse fails the whole config. The client reports `FAILED` with the reason and keeps the previous settings.
+- **All or nothing.** An unknown key, a bad value (such as a `sampler_arg` outside 0 to 1, or one for a sampler that takes none) or a filter that doesn't parse fails the whole config. The client reports `FAILED` with the reason and keeps the previous settings. A config map with neither a `""` nor an `oxtel` entry fails too; an empty map is an empty document.
 - **Nothing else can be changed remotely.** Endpoints, headers, credentials and exporters stay as the program set them, so a server can't redirect telemetry or read secrets.
 
 How each setting is applied live, without `unsafe` or new dependencies in the SDK:
