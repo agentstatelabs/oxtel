@@ -1,0 +1,5 @@
+sampler: parentbased_traceidratio
+sampler_arg: 0.25
+traces_filter: info,my_app=debug
+logs_filter: warn
+signals: { traces: true, metrics: true, logs: false }

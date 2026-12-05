@@ -45,6 +45,9 @@ jobs:
         run: cargo test -p oxtel-otlp --features grpc
       - run: cargo clippy -p oxtel --all-targets --features grpc
       - run: cargo test -p oxtel --features grpc
+      - run: cargo clippy -p oxtel-opamp --all-targets --features websocket
+      - name: OpAMP over a WebSocket, plain and over TLS
+        run: cargo test -p oxtel-opamp --features websocket
       - run: cargo clippy -p oxtel-sql --all-targets --all-features
       - name: oxtel-sql against SQLite and a real PostgreSQL
         run: cargo test -p oxtel-sql --all-features
