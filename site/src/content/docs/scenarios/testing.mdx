@@ -37,7 +37,7 @@ CI runs these tests with the rest of the repository's.
 - **Log lines.** The `TracerProvider` keeps a line written inside a span as one of the span's events, so a test can check those too.
 - **Metrics.** `MeterProvider::collect` returns every metric recorded so far, each with its series, one per set of attributes.
 - **Only this thread.** `tracing::subscriber::with_default` and `metrics::with_local_recorder` apply to the current thread, until the closure returns. That keeps parallel tests apart. It also means work the function hands to other threads isn't captured: for async code, run a single-threaded runtime inside the closure.
-- **Failures.** oxtel reads a span's `otel.status_code` field: recording `"error"` marks the span as failed, as the function does for a rejected order.
+- **Failures.** oxtel reads a span's `otel.status_code` field: recording `"error"` marks the span as failed, as the function does for a rejected order. An `error`-level event inside a span marks it as failed too, such as the one `#[instrument(err)]` records when the function returns an error, unless the span records `otel.status_code` itself.
 
 In an async test, such as one with `#[tokio::test]`, use the forms that return a guard instead of taking a closure: `tracing::subscriber::set_default` and `metrics::set_default_local_recorder`.
 

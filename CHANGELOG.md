@@ -6,6 +6,18 @@ All notable changes to oxtel are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`Builder::with_prometheus(addr)` turns on the built-in Prometheus endpoint from the program,** as `OTEL_METRICS_EXPORTER=prometheus` does from the environment. Its address wins over `OTEL_EXPORTER_PROMETHEUS_HOST` and `_PORT` and a configuration file's, and one endpoint runs.
+- **`Guard::prometheus_exporter()` renders the metrics pipeline for Prometheus,** to serve `/metrics` from a server of your own (with `oxtel_tower::MetricsService`, say), in place of `meter_provider().unwrap()` and `PrometheusExporter::new(meters.clone(), meters.resource().clone())`. `PrometheusExporter::for_provider(&meters)` does the same from a meter provider.
+- **`Guard::prometheus_addrs()` and `PrometheusServer::local_addrs()`** list every address the endpoint listens on. `prometheus_addr()` and `local_addr()` still return the first.
+- **`TracerProviderBuilder::with_error_events_to_status(false)`** keeps error events from marking spans as failed; see below.
+
+### Changed
+- **An `error`-level event inside a span marks the span as failed,** as tracing-opentelemetry does by default. So a function with `#[instrument(err)]` that returns an error now ends with its span's status `Error`, described by the error. Before, only an `otel.status_code` field set a status. A span that records `otel.status_code` itself keeps the status it records. The description is the event's `error` field or, without one, its message.
+
+### Fixed
+- **The built-in Prometheus endpoint listens on every address its host resolves to.** On macOS `localhost` resolves to `[::1]` first, and the endpoint listened there alone, so a scraper pointed at `127.0.0.1:9464` was refused. Now both answer. An address that can't be bound is skipped, and it's an error only if none can be. With port 0, every address gets the same port.
+
 ## [0.4.2] - 2026-11-28
 
 A helper for testing which names telemetry is recorded under, and a new home for the documentation: https://oxtel.agentstatelabs.com, now every crate's homepage, with the README that crates.io shows pointing to it. Coming from 0.4.1, nothing else changes.

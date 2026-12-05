@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use tracing_core::field::{Field, Visit};
 use tracing_core::span::{Attributes, Id, Record};
-use tracing_core::{Event as TracingEvent, Metadata, Subscriber};
+use tracing_core::{Event as TracingEvent, Level, Metadata, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::registry::{LookupSpan, Registry};
@@ -72,6 +72,7 @@ pub(crate) struct Shared {
     pub(crate) sampler: Sampler,
     pub(crate) limits: SpanLimits,
     pub(crate) span_events: bool,
+    pub(crate) error_events_to_status: bool,
     pub(crate) mappings: Vec<Arc<dyn EventMapping>>,
 }
 
@@ -84,6 +85,15 @@ pub(crate) struct Shared {
 /// - `otel.kind`: `server`, `client`, `producer`, `consumer` or `internal`;
 /// - `otel.status_code`: `ok` or `error`;
 /// - `otel.status_description`: the error's description.
+///
+/// An `error`-level event inside a span, such as the one
+/// `#[instrument(err)]` records when the function returns an error, marks
+/// the span as failed, as tracing-opentelemetry does, unless the span sets
+/// its status with `otel.status_code`. The description is the event's
+/// `error` field or, without one, its message; of several error events, the
+/// last with an `error` field wins.
+/// [`TracerProviderBuilder::with_error_events_to_status`](crate::trace::TracerProviderBuilder::with_error_events_to_status)
+/// turns this off.
 #[derive(Clone)]
 pub struct TraceLayer {
     shared: Arc<Shared>,
@@ -122,6 +132,44 @@ struct StatusField {
     ok: bool,
     error: bool,
     description: Option<String>,
+    /// An error event was recorded inside the span.
+    event_error: bool,
+    /// Its description: an `error` field, or the message.
+    event_description: Option<String>,
+    /// Whether `event_description` came from an `error` field.
+    event_description_is_error: bool,
+}
+
+impl StatusField {
+    /// Note an error event with these fields.
+    fn error_event(&mut self, fields: &EventFields) {
+        self.event_error = true;
+        if let Some(error) = &fields.error {
+            self.event_description = Some(error.clone());
+            self.event_description_is_error = true;
+        } else if self.event_description.is_none() {
+            self.event_description = fields.name.clone();
+        }
+    }
+
+    fn finish(self) -> Status {
+        if self.error {
+            Status::Error {
+                description: self
+                    .description
+                    .or(self.event_description)
+                    .unwrap_or_default(),
+            }
+        } else if self.ok {
+            Status::Ok
+        } else if self.event_error {
+            Status::Error {
+                description: self.event_description.unwrap_or_default(),
+            }
+        } else {
+            Status::Unset
+        }
+    }
 }
 
 impl Recording {
@@ -147,15 +195,7 @@ impl Recording {
     }
 
     fn finish(self, state: SpanState) -> SpanData {
-        let status = if self.status.error {
-            Status::Error {
-                description: self.status.description.unwrap_or_default(),
-            }
-        } else if self.status.ok {
-            Status::Ok
-        } else {
-            Status::Unset
-        };
+        let status = self.status.finish();
         let parent_is_remote = state.parent.as_ref().is_some_and(|p| p.is_remote);
         SpanData {
             context: state.context,
@@ -263,13 +303,32 @@ impl Visit for SpanFields<'_> {
 /// Records an event's fields as a span event.
 struct EventFields {
     name: Option<String>,
+    /// The `error` field's text, also kept among the attributes.
+    error: Option<String>,
     attributes: Vec<KeyValue>,
+}
+
+impl EventFields {
+    fn text(&mut self, field: &Field, text: String) {
+        match field.name() {
+            "message" => self.name = Some(text),
+            name => {
+                if name == "error" {
+                    self.error = Some(text.clone());
+                }
+                self.attributes
+                    .push(KeyValue::new(name, Value::String(text)));
+            }
+        }
+    }
 }
 
 impl Visit for EventFields {
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "message" {
             self.name = Some(value.to_string());
+        } else if field.name() == "error" {
+            self.text(field, value.to_string());
         } else {
             self.attributes.push(KeyValue::new(
                 field.name(),
@@ -293,19 +352,10 @@ impl Visit for EventFields {
         self.attributes.push(KeyValue::new(field.name(), value));
     }
     fn record_error(&mut self, field: &Field, value: &(dyn std::error::Error + 'static)) {
-        self.attributes.push(KeyValue::new(
-            field.name(),
-            Value::String(value.to_string()),
-        ));
+        self.text(field, value.to_string());
     }
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        let text = format!("{value:?}");
-        if field.name() == "message" {
-            self.name = Some(text);
-        } else {
-            self.attributes
-                .push(KeyValue::new(field.name(), Value::String(text)));
-        }
+        self.text(field, format!("{value:?}"));
     }
 }
 
@@ -552,7 +602,9 @@ where
                 return;
             }
         }
-        if !self.shared.span_events {
+        let meta = event.metadata();
+        let failed = self.shared.error_events_to_status && *meta.level() == Level::ERROR;
+        if !self.shared.span_events && !failed {
             return;
         }
         let Some(span) = ctx.event_span(event) else {
@@ -565,16 +617,27 @@ where
         else {
             return;
         };
-        if recording.events.len() >= self.shared.limits.max_events {
+        let full = recording.events.len() >= self.shared.limits.max_events;
+        if full && !failed {
             recording.dropped_events += 1;
             return;
         }
-        let meta = event.metadata();
         let mut fields = EventFields {
             name: None,
+            error: None,
             attributes: vec![KeyValue::new("level", meta.level().as_str())],
         };
         event.record(&mut fields);
+        if failed {
+            recording.status.error_event(&fields);
+        }
+        if !self.shared.span_events {
+            return;
+        }
+        if full {
+            recording.dropped_events += 1;
+            return;
+        }
         recording.events.push(Event {
             name: fields.name.map_or(Cow::Borrowed(meta.name()), Cow::Owned),
             time: SystemTime::now(),

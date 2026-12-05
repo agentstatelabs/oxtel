@@ -30,6 +30,8 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 log = "0.4.34"
 proptest = "1.11"
 serde_json = "1"
+# `#[instrument(err)]`, in the trace layer's tests.
+tracing = { version = "0.1.44", default-features = false, features = ["std", "attributes"] }
 tracing-log = { version = "0.2", default-features = false, features = ["log-tracer", "std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt"] }
 

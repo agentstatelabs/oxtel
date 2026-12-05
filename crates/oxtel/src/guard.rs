@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use oxtel_prometheus::PrometheusServer;
+use oxtel_prometheus::{PrometheusExporter, PrometheusServer};
 use oxtel_sdk::export::ExportError;
 use oxtel_sdk::logs::LoggerProvider;
 use oxtel_sdk::metrics::MeterProvider;
@@ -38,9 +38,19 @@ impl Guard {
     }
 
     /// The metrics pipeline, if any exporter wants metrics. Serve
-    /// `/metrics` from it yourself with `oxtel_prometheus`.
+    /// `/metrics` from it yourself with
+    /// [`prometheus_exporter`](Guard::prometheus_exporter).
     pub fn meter_provider(&self) -> Option<&MeterProvider> {
         self.metrics.as_ref()
+    }
+
+    /// Renders the metrics pipeline's metrics for Prometheus scrapes, to
+    /// serve `/metrics` from an HTTP server of your own: `render` it, or
+    /// hand it to `oxtel_tower::MetricsService`. There's a pipeline after
+    /// [`with_pull_metrics`](crate::Builder::with_pull_metrics), unless
+    /// `OTEL_SDK_DISABLED` turns everything off.
+    pub fn prometheus_exporter(&self) -> Option<PrometheusExporter> {
+        self.metrics.as_ref().map(PrometheusExporter::for_provider)
     }
 
     /// What was set up, in one line of plain words: where log lines go, and
@@ -49,9 +59,18 @@ impl Guard {
         &self.summary
     }
 
-    /// Where the built-in Prometheus endpoint listens, if it runs.
+    /// Where the built-in Prometheus endpoint listens, if it runs: the
+    /// first address, if it listens on several.
     pub fn prometheus_addr(&self) -> Option<SocketAddr> {
         self.prometheus.as_ref().map(PrometheusServer::local_addr)
+    }
+
+    /// Every address the built-in Prometheus endpoint listens on: none if
+    /// it doesn't run, and both `127.0.0.1` and `[::1]` for `localhost`.
+    pub fn prometheus_addrs(&self) -> &[SocketAddr] {
+        self.prometheus
+            .as_ref()
+            .map_or(&[], PrometheusServer::local_addrs)
     }
 
     /// Export everything pending in every pipeline, and wait for it.

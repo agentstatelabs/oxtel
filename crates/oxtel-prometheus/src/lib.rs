@@ -61,6 +61,12 @@ impl PrometheusExporter {
         }
     }
 
+    /// An exporter for `meters`, describing the target with the provider's
+    /// own resource.
+    pub fn for_provider(meters: &MeterProvider) -> Self {
+        PrometheusExporter::new(meters.clone(), meters.resource().clone())
+    }
+
     /// Change what's added to the exposition.
     pub fn with_options(mut self, options: Options) -> Self {
         self.options = options;

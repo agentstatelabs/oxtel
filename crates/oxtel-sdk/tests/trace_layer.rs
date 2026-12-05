@@ -378,3 +378,169 @@ fn force_flush_exports_without_waiting_for_the_delay() {
     assert_eq!(exporter.finished_spans().len(), 1);
     assert!(exporter.resource().is_some());
 }
+
+#[derive(Debug)]
+struct OutOfStock;
+
+impl std::fmt::Display for OutOfStock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("out of stock")
+    }
+}
+
+impl std::error::Error for OutOfStock {}
+
+#[tracing::instrument(err)]
+fn reserve(item: u32) -> Result<(), OutOfStock> {
+    if item == 0 { Err(OutOfStock) } else { Ok(()) }
+}
+
+#[test]
+fn error_events_mark_their_span_as_failed() {
+    let (provider, exporter) = provider(Sampler::AlwaysOn);
+    with_layer(&provider, || {
+        // `#[instrument(err)]` records the returned error as an error event.
+        let _ = reserve(0);
+        let _ = reserve(1);
+        tracing::info_span!("logged").in_scope(|| {
+            tracing::warn!("slow");
+            tracing::error!(attempt = 1, "lookup failed");
+            tracing::error!("retry failed");
+        });
+        tracing::info_span!("with error field").in_scope(|| {
+            tracing::error!("first");
+            tracing::error!(error = %OutOfStock, "second");
+            tracing::error!("third");
+        });
+        let error: &(dyn std::error::Error + 'static) = &OutOfStock;
+        tracing::info_span!("error value").in_scope(|| tracing::error!(error));
+        tracing::info_span!("warned").in_scope(|| tracing::warn!("only a warning"));
+        // Only the nearest span fails.
+        tracing::info_span!("outer").in_scope(|| {
+            tracing::info_span!("inner").in_scope(|| tracing::error!("inner failed"));
+        });
+    });
+    let spans = exporter.finished_spans();
+    let failed = |description: &str| Status::Error {
+        description: description.into(),
+    };
+    let reserves: Vec<&Status> = spans
+        .iter()
+        .filter(|s| s.name == "reserve")
+        .map(|s| &s.status)
+        .collect();
+    assert_eq!(reserves, [&failed("out of stock"), &Status::Unset]);
+    assert_eq!(by_name(&spans, "logged").status, failed("lookup failed"));
+    assert_eq!(
+        by_name(&spans, "with error field").status,
+        failed("out of stock"),
+        "an `error` field wins over messages"
+    );
+    assert_eq!(
+        by_name(&spans, "error value").status,
+        failed("out of stock")
+    );
+    assert_eq!(by_name(&spans, "warned").status, Status::Unset);
+    assert_eq!(by_name(&spans, "inner").status, failed("inner failed"));
+    assert_eq!(by_name(&spans, "outer").status, Status::Unset);
+    // The events are still recorded as they were.
+    let logged = by_name(&spans, "logged");
+    assert_eq!(logged.events.len(), 3);
+    assert_eq!(logged.events[1].name, "lookup failed");
+}
+
+#[test]
+fn a_status_the_span_sets_wins_over_error_events() {
+    let (provider, exporter) = provider(Sampler::AlwaysOn);
+    with_layer(&provider, || {
+        let ok = tracing::info_span!("ok", otel.status_code = tracing::field::Empty);
+        ok.in_scope(|| tracing::error!("handled and recovered"));
+        ok.record("otel.status_code", "ok");
+        drop(ok);
+        let described = tracing::info_span!(
+            "described",
+            otel.status_code = "error",
+            otel.status_description = "store unavailable"
+        );
+        described.in_scope(|| tracing::error!("connection refused"));
+        drop(described);
+        tracing::info_span!("undescribed", otel.status_code = "error")
+            .in_scope(|| tracing::error!("connection refused"));
+    });
+    let spans = exporter.finished_spans();
+    assert_eq!(by_name(&spans, "ok").status, Status::Ok);
+    assert_eq!(
+        by_name(&spans, "described").status,
+        Status::Error {
+            description: "store unavailable".into()
+        }
+    );
+    assert_eq!(
+        by_name(&spans, "undescribed").status,
+        Status::Error {
+            description: "connection refused".into()
+        },
+        "the event describes an error the span didn't"
+    );
+}
+
+#[test]
+fn error_events_to_status_can_be_turned_off_and_works_without_span_events() {
+    let exporter = InMemorySpanExporter::default();
+    let off = TracerProvider::builder()
+        .with_resource(Resource::builder().without_env().build())
+        .with_sampler(Sampler::AlwaysOn)
+        .with_error_events_to_status(false)
+        .with_simple_exporter(exporter.clone())
+        .build();
+    with_layer(&off, || {
+        let _ = reserve(0);
+    });
+    assert_eq!(exporter.finished_spans()[0].status, Status::Unset);
+
+    // With a log pipeline, events aren't span events, but still fail spans;
+    // and a span whose event limit is reached still fails.
+    let exporter = InMemorySpanExporter::default();
+    let no_events = TracerProvider::builder()
+        .with_resource(Resource::builder().without_env().build())
+        .with_sampler(Sampler::AlwaysOn)
+        .with_span_events(false)
+        .with_simple_exporter(exporter.clone())
+        .build();
+    with_layer(&no_events, || {
+        let _ = reserve(0);
+    });
+    let span = &exporter.finished_spans()[0];
+    assert!(span.events.is_empty());
+    assert_eq!(
+        span.status,
+        Status::Error {
+            description: "out of stock".into()
+        }
+    );
+
+    let exporter = InMemorySpanExporter::default();
+    let limited = TracerProvider::builder()
+        .with_resource(Resource::builder().without_env().build())
+        .with_sampler(Sampler::AlwaysOn)
+        .with_span_limits(SpanLimits {
+            max_events: 1,
+            ..SpanLimits::default()
+        })
+        .with_simple_exporter(exporter.clone())
+        .build();
+    with_layer(&limited, || {
+        tracing::info_span!("busy").in_scope(|| {
+            tracing::info!("fills the limit");
+            tracing::error!("past it");
+        });
+    });
+    let span = &exporter.finished_spans()[0];
+    assert_eq!((span.events.len(), span.dropped_events), (1, 1));
+    assert_eq!(
+        span.status,
+        Status::Error {
+            description: "past it".into()
+        }
+    );
+}

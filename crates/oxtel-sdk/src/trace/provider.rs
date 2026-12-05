@@ -67,6 +67,7 @@ pub struct TracerProviderBuilder {
     sampler: Option<Sampler>,
     limits: Option<SpanLimits>,
     span_events: bool,
+    error_events_to_status: bool,
     processors: Vec<ProcessorChoice>,
     mappings: Vec<Arc<dyn EventMapping>>,
 }
@@ -78,6 +79,7 @@ impl Default for TracerProviderBuilder {
             sampler: None,
             limits: None,
             span_events: true,
+            error_events_to_status: true,
             processors: Vec::new(),
             mappings: Vec::new(),
         }
@@ -107,6 +109,15 @@ impl TracerProviderBuilder {
     /// true.
     pub fn with_span_events(mut self, enabled: bool) -> Self {
         self.span_events = enabled;
+        self
+    }
+
+    /// Whether an `error`-level event inside a span, such as the one
+    /// `#[instrument(err)]` records, marks the span as failed when it
+    /// doesn't set its status with `otel.status_code`, as
+    /// tracing-opentelemetry does. Default: true.
+    pub fn with_error_events_to_status(mut self, enabled: bool) -> Self {
+        self.error_events_to_status = enabled;
         self
     }
 
@@ -183,6 +194,7 @@ impl TracerProviderBuilder {
                 sampler: self.sampler.unwrap_or_else(Sampler::from_env),
                 limits: self.limits.unwrap_or_else(SpanLimits::from_env),
                 span_events: self.span_events,
+                error_events_to_status: self.error_events_to_status,
                 mappings: self.mappings,
             }),
         }
