@@ -165,5 +165,108 @@ fn contended(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, per_call, handles, exemplars, contended);
+/// Many more threads than cores, all incrementing one series, as in a big
+/// worker pool or tokio's blocking pool.
+fn oversubscribed(c: &mut Criterion) {
+    const THREADS: u64 = 64;
+    let mut g = c.benchmark_group("counter, 64 threads, one series");
+    let run = |iters: u64, add: &(dyn Fn() + Sync)| -> Duration {
+        let per_thread = iters.div_ceil(THREADS);
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            for _ in 0..THREADS {
+                s.spawn(|| {
+                    for _ in 0..per_thread {
+                        add();
+                    }
+                });
+            }
+        });
+        start.elapsed()
+    };
+    let oxtel = oxtel_meters(false);
+    let h = metrics::with_local_recorder(&oxtel.recorder(), || metrics::counter!("requests"));
+    g.bench_function("oxtel", |b| {
+        b.iter_custom(|iters| run(iters, &|| h.increment(1)))
+    });
+    let prometheus = prometheus_recorder();
+    let h = metrics::with_local_recorder(&prometheus, || metrics::counter!("requests"));
+    g.bench_function("metrics-exporter-prometheus", |b| {
+        b.iter_custom(|iters| run(iters, &|| h.increment(1)))
+    });
+    let provider = otel_meters();
+    let counter = provider.meter("bench").u64_counter("requests").build();
+    g.bench_function("opentelemetry_sdk", |b| {
+        b.iter_custom(|iters| run(iters, &|| counter.add(1, &[])))
+    });
+    g.finish();
+}
+
+/// Two busy threads that start on the same slot of an already contended
+/// series. oxtel gives threads slots in the order they first add, so the
+/// first and the slot count's-th share one: between them, one more thread
+/// for every other slot.
+fn colliding(c: &mut Criterion) {
+    let slots = std::thread::available_parallelism()
+        .map_or(8, |n| n.get())
+        .next_power_of_two()
+        .clamp(2, 64);
+    let mut g = c.benchmark_group("counter, 2 threads starting on one slot (oxtel)");
+    let oxtel = oxtel_meters(false);
+    let h = metrics::with_local_recorder(&oxtel.recorder(), || metrics::counter!("requests"));
+    // Contend first, so the series has its slots before the threads start.
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..100_000 {
+                    h.increment(1);
+                }
+            });
+        }
+    });
+    g.bench_function("oxtel", |b| {
+        b.iter_custom(|iters| {
+            let per_thread = iters.div_ceil(2);
+            let go = &std::sync::Barrier::new(3);
+            let h = &h;
+            let (touched, touch) = std::sync::mpsc::channel();
+            let busy = || {
+                let touched = touched.clone();
+                move || {
+                    h.increment(1);
+                    touched.send(()).unwrap();
+                    go.wait();
+                    for _ in 0..per_thread {
+                        h.increment(1);
+                    }
+                }
+            };
+            std::thread::scope(|s| {
+                let first = s.spawn(busy());
+                touch.recv().unwrap();
+                for _ in 1..slots {
+                    s.spawn(|| h.increment(1)).join().unwrap();
+                }
+                let second = s.spawn(busy());
+                touch.recv().unwrap();
+                let start = Instant::now();
+                go.wait();
+                first.join().unwrap();
+                second.join().unwrap();
+                start.elapsed()
+            })
+        })
+    });
+    g.finish();
+}
+
+criterion_group!(
+    benches,
+    per_call,
+    handles,
+    exemplars,
+    contended,
+    oversubscribed,
+    colliding
+);
 criterion_main!(benches);

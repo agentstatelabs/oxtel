@@ -42,9 +42,30 @@ Median from criterion, with its 95% confidence interval. "vs oxtel" above 1 mean
 | Counter, cached handle | **2.0 ns** | 2.1 ns (1.04×) | 2.0 ns (1.00×) |
 | Histogram, cached handle | **5.1 ns** | 8.9 ns (1.76×) | 9.1 ns (1.80×) |
 | Counter, 8 threads on one series | **0.40–0.58 ns** | 20.4–65.1 ns | 44.8–76.9 ns |
+| Counter, 64 threads on one series | **0.15 ns** | 10.8 ns (74×) | 23.7 ns (162×) |
 
 - **"Attributes on each call"** is the common pattern: `counter!("requests", "route" => r).increment(1)`, or `counter.add(1, &attrs)`. It includes looking the series up.
 - **8 threads on one series** is the wall time for all eight threads' increments, divided by the number of increments. The ranges cover the runs on 2026-10-09 and three more on 2026-10-10, made while the machine was busy with other work. oxtel counters stay one atomic until threads actually contend for them. Then they spread across per-thread slots, each on its own cache line, and reading sums the slots. Under contention that makes an increment **35–190× cheaper** than the alternatives: 35–160× against the official SDK, and 77–190× against metrics-exporter-prometheus. The low ends pair oxtel's slowest run with each alternative's fastest, so no run has come closer. An uncontended counter keeps a single atomic and costs no extra memory. Before this change, oxtel took about 30 ns here and the official SDK swung between 20 and 51 ns.
+- **64 threads on one series** (added 2026-12-05, one run) is many more threads than cores, as in a big worker pool or tokio's blocking pool.
+
+### Threads that collide on a slot
+
+On a contended counter each thread adds to one slot. Until 2026-12, a thread's slot was fixed by the order it first added in, so two busy threads that drew the same slot (the 1st and the 17th on a 16-slot counter, say) shared a cache line for as long as they ran. Now a thread whose compare-and-swap on its slot fails moves to another slot, as Java's `LongAdder` does (oxtel-perf t-001).
+
+Measured on 2026-12-05, before and after, interleaved, median of three rounds:
+
+| Workload | Before | After |
+|---|---|---|
+| Counter, 2 threads starting on one slot | 5.90 ns | **0.95 ns** (6.2× faster) |
+| Counter, 64 threads on one series | 0.225 ns | **0.142 ns** (1.6×) |
+| Counter, 8 threads on one series | 0.317 ns | **0.289 ns** (1.1×) |
+| Counter, attributes on each call | 9.93 ns | 10.16 ns |
+| Counter, cached handle | 1.56 ns | 1.63 ns |
+| Histogram, attributes on each call | 14.44 ns | 14.43 ns |
+| Histogram, cached handle | 4.37 ns | 4.37 ns |
+
+- **"2 threads starting on one slot"** starts filler threads between two busy threads, so the two draw the same slot: the collision the old scheme never escaped.
+- **The uncontended rows run the same code as before.** The cached-handle counter measured 0.07 ns slower in all three rounds, about a third of a clock cycle, which is code layout rather than work.
 
 **Exemplars** (oxtel only, since the official Rust SDK doesn't record them): a histogram recorded inside a sampled span costs 6.1 ns with exemplars off and 54.9 ns with them on. The difference is reading the span context and timestamping the exemplar. It applies only to measurements inside sampled spans, under the default `trace_based` filter.
 
@@ -101,6 +122,10 @@ Phase 0's gate was "oxtel equal or better on overhead". It passes.
 - **Metrics:** better or equal everywhere. The one gap, a contended series, is closed by contention-adaptive counters.
 - **End to end:** more throughput, less CPU, bounded memory.
 - **Logs** (added after Phase 0): at parity for a bare event, and 1.6× faster for an event inside a span.
+
+## Tried and not kept
+
+- **Span attributes kept inline** (oxtel-perf t-006, 2026-12-05). A span kept its first few attributes inside itself instead of in a `Vec`, saving an allocation. Interleaved against main, median of three rounds: a span with 3 fields went from 177 to 166 ns, but a parent with 3 children went from 647 to 686 ns (6% slower), and a span with 5 events didn't change. It would also have changed the type of a public field, a breaking change. Not kept.
 
 ## Follow-ups
 

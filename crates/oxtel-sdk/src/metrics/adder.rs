@@ -5,9 +5,11 @@
 //! costs no extra memory. When a compare-and-swap fails, another thread is
 //! updating the same counter at that moment, so the counter grows a set of
 //! slots, each on its own cache line, and each thread adds to the slot its
-//! index picks. Reading sums the base and the slots. (Java's `LongAdder`
-//! works the same way.)
+//! probe picks. When a compare-and-swap on a slot fails, another thread
+//! shares it, so this thread moves to another slot. Reading sums the base
+//! and the slots. (Java's `LongAdder` works the same way.)
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -28,13 +30,46 @@ fn slot_count() -> usize {
     })
 }
 
-/// This thread's slot index, assigned on first use.
-fn thread_index() -> usize {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    thread_local! {
-        static INDEX: usize = NEXT.fetch_add(1, Ordering::Relaxed);
-    }
-    INDEX.with(|i| *i)
+thread_local! {
+    /// This thread's probe, which picks its slot; `UNSET` until first use.
+    static PROBE: Cell<u32> = const { Cell::new(UNSET) };
+}
+
+const UNSET: u32 = u32::MAX;
+
+/// This thread's probe: at first, the order the thread first added in, so
+/// up to a slot array's worth of threads each get a slot of their own.
+#[inline]
+fn probe() -> usize {
+    PROBE.with(|p| {
+        let probe = p.get();
+        if probe != UNSET {
+            return probe as usize;
+        }
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let probe = (NEXT.fetch_add(1, Ordering::Relaxed) as u32) & !(1 << 31);
+        p.set(probe);
+        probe as usize
+    })
+}
+
+/// Move this thread to another slot, after colliding with another thread on
+/// its own: the next step of a xorshift sequence.
+#[cold]
+fn move_probe() -> usize {
+    PROBE.with(|p| {
+        let mut x = match p.get() {
+            0 | UNSET => 0x9e37_79b9,
+            x => x,
+        };
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        // Never UNSET, so it isn't taken for a new thread.
+        let x = x & !(1 << 31);
+        p.set(x);
+        x as usize
+    })
 }
 
 /// A monotonic `u64` sum that scales under contention.
@@ -54,9 +89,7 @@ impl Adder {
     #[inline]
     pub(crate) fn add(&self, value: u64) {
         if let Some(slots) = self.slots.get() {
-            slots[thread_index() & (slots.len() - 1)]
-                .0
-                .fetch_add(value, Ordering::Relaxed);
+            add_to_slot(slots, value);
             return;
         }
         let current = self.base.0.load(Ordering::Relaxed);
@@ -79,9 +112,7 @@ impl Adder {
                 .map(|_| CacheLine(AtomicU64::new(0)))
                 .collect()
         });
-        slots[thread_index() & (slots.len() - 1)]
-            .0
-            .fetch_add(value, Ordering::Relaxed);
+        add_to_slot(slots, value);
     }
 
     /// The sum. Each part only grows, so successive reads never decrease.
@@ -100,6 +131,29 @@ impl Adder {
         if value > current {
             self.base.0.fetch_add(value - current, Ordering::Relaxed);
         }
+    }
+}
+
+/// Add `value` to this thread's slot. If another thread is updating the
+/// same slot at that moment, the two collide: move this thread to another
+/// slot, and add there, so threads that keep colliding spread apart.
+#[inline]
+fn add_to_slot(slots: &[CacheLine<AtomicU64>], value: u64) {
+    let mask = slots.len() - 1;
+    let slot = &slots[probe() & mask].0;
+    let current = slot.load(Ordering::Relaxed);
+    if slot
+        .compare_exchange(
+            current,
+            current.wrapping_add(value),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        )
+        .is_err()
+    {
+        slots[move_probe() & mask]
+            .0
+            .fetch_add(value, Ordering::Relaxed);
     }
 }
 
@@ -130,6 +184,23 @@ mod tests {
         }
         assert!(adder.slots.get().is_none(), "one thread never contends");
         assert_eq!(adder.sum(), 2000);
+    }
+
+    #[test]
+    fn a_thread_that_collides_moves_to_another_slot() {
+        let before = probe();
+        let mut seen = vec![before];
+        for _ in 0..64 {
+            let next = move_probe();
+            assert_ne!(next as u32, UNSET);
+            assert_eq!(probe(), next, "the move sticks");
+            seen.push(next);
+        }
+        let distinct: std::collections::HashSet<usize> = seen.iter().map(|p| p & 15).collect();
+        assert!(
+            distinct.len() > 8,
+            "moves spread over the slots: {distinct:?}"
+        );
     }
 
     #[test]
