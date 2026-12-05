@@ -165,6 +165,43 @@ fn contended(c: &mut Criterion) {
     g.finish();
 }
 
+/// Eight threads recording into one histogram series at once. The values
+/// vary, so the threads also contend for the minimum and maximum.
+fn contended_histogram(c: &mut Criterion) {
+    const THREADS: u64 = 8;
+    let mut g = c.benchmark_group("histogram, 8 threads, one series");
+    let run = |iters: u64, record: &(dyn Fn(f64) + Sync)| -> Duration {
+        let per_thread = iters.div_ceil(THREADS);
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            for t in 0..THREADS {
+                s.spawn(move || {
+                    for i in 0..per_thread {
+                        record(0.001 * ((i + t) % 500) as f64);
+                    }
+                });
+            }
+        });
+        start.elapsed()
+    };
+    let oxtel = oxtel_meters(false);
+    let h = metrics::with_local_recorder(&oxtel.recorder(), || metrics::histogram!("latency"));
+    g.bench_function("oxtel", |b| {
+        b.iter_custom(|iters| run(iters, &|v| h.record(v)))
+    });
+    let prometheus = prometheus_recorder();
+    let h = metrics::with_local_recorder(&prometheus, || metrics::histogram!("latency"));
+    g.bench_function("metrics-exporter-prometheus", |b| {
+        b.iter_custom(|iters| run(iters, &|v| h.record(v)))
+    });
+    let provider = otel_meters();
+    let histogram = provider.meter("bench").f64_histogram("latency").build();
+    g.bench_function("opentelemetry_sdk", |b| {
+        b.iter_custom(|iters| run(iters, &|v| histogram.record(v, &[])))
+    });
+    g.finish();
+}
+
 /// Many more threads than cores, all incrementing one series, as in a big
 /// worker pool or tokio's blocking pool.
 fn oversubscribed(c: &mut Criterion) {
@@ -267,6 +304,7 @@ criterion_group!(
     exemplars,
     contended,
     oversubscribed,
-    colliding
+    colliding,
+    contended_histogram
 );
 criterion_main!(benches);

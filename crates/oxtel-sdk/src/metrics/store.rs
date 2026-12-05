@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::metrics::data::Temporality;
 use crate::metrics::exponential::ExpState;
@@ -19,7 +19,7 @@ use std::time::SystemTime;
 use metrics::{Counter, CounterFn, Gauge, GaugeFn, Histogram, HistogramFn, Key, KeyName};
 use metrics::{Metadata, Recorder, SharedString, Unit};
 
-use crate::metrics::adder::Adder;
+use crate::metrics::adder::{Adder, CacheLine, move_probe, probe, slot_count};
 use crate::metrics::data::{Exemplar, HistogramPoint, MetricFamily, MetricKind, Point, PointValue};
 use crate::metrics::units::ucum;
 use crate::trace::{Scope, current_span_context};
@@ -401,6 +401,7 @@ impl Store {
                     sum: AtomicU64::new(0f64.to_bits()),
                     min: AtomicU64::new(f64::INFINITY.to_bits()),
                     max: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
+                    shards: OnceLock::new(),
                     exemplars: Mutex::new(vec![None; buckets]),
                     filter,
                     intervals: (0..self.config.interval_slots)
@@ -538,12 +539,134 @@ impl GaugeFn for GaugeCell {
     }
 }
 
+/// Lower the `f64` in `cell` to `value`, writing only if it is lower.
+fn lower(cell: &AtomicU64, value: f64) {
+    let mut current = cell.load(Ordering::Relaxed);
+    while value < f64::from_bits(current) {
+        match cell.compare_exchange_weak(
+            current,
+            value.to_bits(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+/// Raise the `f64` in `cell` to `value`, writing only if it is higher.
+fn raise(cell: &AtomicU64, value: f64) {
+    let mut current = cell.load(Ordering::Relaxed);
+    while value > f64::from_bits(current) {
+        match cell.compare_exchange_weak(
+            current,
+            value.to_bits(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+/// Add `value` to the `f64` in `cell` with one compare-and-swap. Fails if
+/// another thread changed it meanwhile: that thread is recording into the
+/// same cell at the same moment.
+fn try_add_f64(cell: &AtomicU64, value: f64) -> bool {
+    let current = cell.load(Ordering::Relaxed);
+    cell.compare_exchange(
+        current,
+        (f64::from_bits(current) + value).to_bits(),
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+    )
+    .is_ok()
+}
+
+const PER_LINE: usize = 16;
+
+/// A contended histogram's per-thread shards, as a counter's slots are:
+/// each holds its own bucket counts, sum, minimum and maximum, starting on
+/// a cache line of its own, and a collection merges them.
+struct Shards {
+    /// How many shards: a power of two.
+    count: usize,
+    /// Cache lines per shard.
+    lines: usize,
+    /// Each shard's counts, then its sum, minimum and maximum.
+    cells: Box<[CacheLine<[AtomicU64; PER_LINE]>]>,
+    buckets: usize,
+}
+
+impl Shards {
+    fn new(count: usize, buckets: usize) -> Self {
+        let lines = (buckets + 3).div_ceil(PER_LINE);
+        let shards = Shards {
+            count,
+            lines,
+            cells: (0..count * lines)
+                .map(|_| CacheLine(std::array::from_fn(|_| AtomicU64::new(0))))
+                .collect(),
+            buckets,
+        };
+        for shard in 0..count {
+            shards
+                .cell(shard, buckets + 1)
+                .store(f64::INFINITY.to_bits(), Ordering::Relaxed);
+            shards
+                .cell(shard, buckets + 2)
+                .store(f64::NEG_INFINITY.to_bits(), Ordering::Relaxed);
+        }
+        shards
+    }
+
+    #[inline]
+    fn cell(&self, shard: usize, i: usize) -> &AtomicU64 {
+        &self.cells[shard * self.lines + i / PER_LINE].0[i % PER_LINE]
+    }
+
+    /// Record into this thread's shard, moving the thread to another if a
+    /// thread sharing its shard is recording at the same moment.
+    #[inline]
+    fn record(&self, bucket: usize, value: f64) {
+        let mask = self.count - 1;
+        let mut shard = probe() & mask;
+        if !try_add_f64(self.cell(shard, self.buckets), value) {
+            shard = move_probe() & mask;
+            update_f64(self.cell(shard, self.buckets), |s| s + value);
+        }
+        self.cell(shard, bucket).fetch_add(1, Ordering::Relaxed);
+        lower(self.cell(shard, self.buckets + 1), value);
+        raise(self.cell(shard, self.buckets + 2), value);
+    }
+
+    /// Add the shards' counts, sum, minimum and maximum to these.
+    fn merge(&self, counts: &mut [u64], sum: &mut f64, min: &mut f64, max: &mut f64) {
+        for shard in 0..self.count {
+            for (i, count) in counts.iter_mut().enumerate() {
+                *count += self.cell(shard, i).load(Ordering::Relaxed);
+            }
+            *sum += f64::from_bits(self.cell(shard, self.buckets).load(Ordering::Relaxed));
+            *min = min.min(f64::from_bits(
+                self.cell(shard, self.buckets + 1).load(Ordering::Relaxed),
+            ));
+            *max = max.max(f64::from_bits(
+                self.cell(shard, self.buckets + 2).load(Ordering::Relaxed),
+            ));
+        }
+    }
+}
+
 struct HistogramCell {
     bounds: Arc<[f64]>,
     counts: Box<[AtomicU64]>,
     sum: AtomicU64,
     min: AtomicU64,
     max: AtomicU64,
+    /// Per-thread shards, made the first time threads contend.
+    shards: OnceLock<Shards>,
     exemplars: Mutex<Vec<Option<Exemplar>>>,
     filter: ExemplarFilter,
     /// The minimum and maximum since each delta reader's previous
@@ -563,13 +686,22 @@ impl HistogramFn for HistogramCell {
             return;
         }
         let bucket = self.bounds.partition_point(|&bound| bound < value);
-        self.counts[bucket].fetch_add(1, Ordering::Relaxed);
-        update_f64(&self.sum, |s| s + value);
-        update_f64(&self.min, |m| m.min(value));
-        update_f64(&self.max, |m| m.max(value));
+        if let Some(shards) = self.shards.get() {
+            shards.record(bucket, value);
+        } else if try_add_f64(&self.sum, value) {
+            self.counts[bucket].fetch_add(1, Ordering::Relaxed);
+            lower(&self.min, value);
+            raise(&self.max, value);
+        } else {
+            // Another thread is recording into this series at the same
+            // moment: spread out from now on.
+            self.shards
+                .get_or_init(|| Shards::new(slot_count(), self.counts.len()))
+                .record(bucket, value);
+        }
         for (min, max) in &self.intervals {
-            update_f64(min, |m| m.min(value));
-            update_f64(max, |m| m.max(value));
+            lower(min, value);
+            raise(max, value);
         }
         if let Some(exponential) = &self.exponential {
             lock(exponential).record(value);
@@ -620,18 +752,22 @@ impl HistogramCell {
     }
 
     fn explicit(&self) -> HistogramPoint {
-        let bucket_counts: Vec<u64> = self
+        let mut bucket_counts: Vec<u64> = self
             .counts
             .iter()
             .map(|c| c.load(Ordering::Relaxed))
             .collect();
+        let mut sum = f64::from_bits(self.sum.load(Ordering::Relaxed));
+        let mut min = f64::from_bits(self.min.load(Ordering::Relaxed));
+        let mut max = f64::from_bits(self.max.load(Ordering::Relaxed));
+        if let Some(shards) = self.shards.get() {
+            shards.merge(&mut bucket_counts, &mut sum, &mut min, &mut max);
+        }
         let any = bucket_counts.iter().any(|&c| c > 0);
-        let min = f64::from_bits(self.min.load(Ordering::Relaxed));
-        let max = f64::from_bits(self.max.load(Ordering::Relaxed));
         HistogramPoint {
             bounds: Arc::clone(&self.bounds),
             bucket_counts,
-            sum: f64::from_bits(self.sum.load(Ordering::Relaxed)),
+            sum,
             min: any.then_some(min),
             max: any.then_some(max),
             exemplars: lock(&self.exemplars).clone(),
