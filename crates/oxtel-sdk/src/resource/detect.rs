@@ -9,8 +9,9 @@ use std::path::Path;
 
 use crate::value::KeyValue;
 
-/// Finds resource attributes. Distributions can add their own, such as a
-/// cloud provider's, with
+use super::cloud::{AwsDetector, AzureDetector, GcpDetector};
+
+/// Finds resource attributes. Add your own with
 /// [`ResourceBuilder::with_detector`](crate::resource::ResourceBuilder::with_detector).
 pub trait Detector: Send + Sync {
     /// The attributes found; none when there's nothing to find.
@@ -24,7 +25,7 @@ fn read(path: impl AsRef<Path>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn env(name: &str) -> Option<String> {
+pub(super) fn env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .map(|v| v.trim().to_string())
@@ -263,8 +264,10 @@ impl Detector for KubernetesDetector {
 }
 
 /// The built-in detectors `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` names, a
-/// comma-separated list of `service`, `host`, `os`, `process`, `container`
-/// and `k8s`; or `none`. Unset, all of them.
+/// comma-separated list of `service`, `host`, `os`, `process`, `container`,
+/// `k8s`, `aws`, `gcp` and `azure`; or `none`. Unset, all but the cloud
+/// detectors, which ask a metadata service over the network and so run only
+/// when named.
 pub fn detectors_from_env() -> Vec<Box<dyn Detector>> {
     let names = env("OTEL_EXPERIMENTAL_RESOURCE_DETECTORS")
         .unwrap_or_else(|| "service,host,os,process,container,k8s".into());
@@ -277,6 +280,9 @@ pub fn detectors_from_env() -> Vec<Box<dyn Detector>> {
             "process" => out.push(Box::new(ProcessDetector)),
             "container" => out.push(Box::new(ContainerDetector)),
             "k8s" | "kubernetes" => out.push(Box::new(KubernetesDetector)),
+            "aws" => out.push(Box::new(AwsDetector::default())),
+            "gcp" => out.push(Box::new(GcpDetector::default())),
+            "azure" => out.push(Box::new(AzureDetector::default())),
             _ => {}
         }
     }

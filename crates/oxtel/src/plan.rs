@@ -635,8 +635,9 @@ fn config_resource(
 ) -> Resource {
     use oxtel_config::AttributeValue as A;
     use oxtel_sdk::resource::{
-        ContainerDetector, HostDetector, KubernetesDetector, OsDetector, ProcessDetector,
-        ServiceInstanceDetector, parse_resource_attributes,
+        AwsDetector, AzureDetector, ContainerDetector, GcpDetector, HostDetector,
+        KubernetesDetector, OsDetector, ProcessDetector, ServiceInstanceDetector,
+        parse_resource_attributes,
     };
     use oxtel_sdk::value::Value;
 
@@ -663,6 +664,9 @@ fn config_resource(
             "process" => b.with_detector(ProcessDetector),
             "container" => b.with_detector(ContainerDetector),
             "k8s" | "kubernetes" => b.with_detector(KubernetesDetector),
+            "aws" => b.with_detector(AwsDetector::default()),
+            "gcp" => b.with_detector(GcpDetector::default()),
+            "azure" => b.with_detector(AzureDetector::default()),
             other => {
                 warnings.push(format!(
                     "the `{other}` resource detector isn't supported; ignored"

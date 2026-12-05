@@ -156,8 +156,8 @@ pub const GROUPS: &[Group] = &[
             Setting {
                 name: "OTEL_EXPERIMENTAL_RESOURCE_DETECTORS",
                 per_signal: false,
-                default: "all of them",
-                about: "Which detectors run at startup, separated by commas: `service`, `host`, `os`, `process`, `container` and `k8s`; or `none`.",
+                default: "all but the cloud ones",
+                about: "Which detectors run at startup, separated by commas: `service`, `host`, `os`, `process`, `container`, `k8s`, `aws`, `gcp` and `azure`; or `none`. The cloud detectors, `aws`, `gcp` and `azure`, ask the provider's metadata service over the network, so they run only when named.",
                 read: &[(DETECT, &["OTEL_EXPERIMENTAL_RESOURCE_DETECTORS"])],
             },
             Setting {
