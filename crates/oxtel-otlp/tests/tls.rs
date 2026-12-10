@@ -25,6 +25,8 @@ type Seen = Arc<Mutex<Vec<Result<(String, bool), String>>>>;
 /// A receiver on `https://localhost:{port}` that requires a client
 /// certificate signed by `pki`'s CA, and answers every request with 200.
 fn receiver(pki: &Pki) -> (u16, Seen) {
+    // Deprecated from rustls 0.23.48 for lacking post-quantum key exchange.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let ca = CertificateDer::from_pem_file(pki.path("ca.pem")).unwrap();
     let mut roots = rustls::RootCertStore::empty();
