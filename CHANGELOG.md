@@ -10,7 +10,7 @@ All notable changes to oxtel are recorded here. The format follows
 
 Remote configuration over OpAMP, from a new crate, `oxtel-opamp`, and oxtel's `opamp` feature; resource detectors for AWS, Google Cloud and Azure; and contended counters and histograms that stay fast when threads collide. All but the last are off unless asked for.
 
-Coming from 0.4.2, no code needs to change, but two behaviours do. A span with an `error`-level event inside it now ends as failed, so error rates built on span status can rise; a tracer provider you build yourself can keep the old behaviour, with `TracerProviderBuilder::with_error_events_to_status(false)`. And the built-in Prometheus endpoint now listens on every address its host resolves to.
+Coming from 0.4.2, no code needs to change, but two behaviours do. A span with an `error`-level event inside it now ends as failed, so error rates built on span status can rise; `oxtel::builder().with_traces(|t| t.with_error_events_to_status(false))` keeps the old behaviour. And the built-in Prometheus endpoint now listens on every address its host resolves to.
 
 ### Added
 - **`Builder::with_prometheus(addr)` turns on the built-in Prometheus endpoint from the program,** as `OTEL_METRICS_EXPORTER=prometheus` does from the environment. Its address wins over `OTEL_EXPORTER_PROMETHEUS_HOST` and `_PORT` and a configuration file's, and one endpoint runs.
