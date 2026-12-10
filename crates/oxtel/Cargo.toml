@@ -62,5 +62,9 @@ sqlx09 = { package = "sqlx", version = "0.9.0", default-features = false, featur
 tokio = { version = "1", features = ["macros", "rt"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std", "fmt"] }
 
+[package.metadata.docs.rs]
+# Document the APIs behind features too.
+all-features = true
+
 [lints]
 workspace = true
