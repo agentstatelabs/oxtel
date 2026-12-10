@@ -6,13 +6,19 @@ All notable changes to oxtel are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-10
+
+Remote configuration over OpAMP, from a new crate, `oxtel-opamp`, and oxtel's `opamp` feature; resource detectors for AWS, Google Cloud and Azure; and contended counters and histograms that stay fast when threads collide. All but the last are off unless asked for.
+
+Coming from 0.4.2, no code needs to change, but two behaviours do. A span with an `error`-level event inside it now ends as failed, so error rates built on span status can rise; a tracer provider you build yourself can keep the old behaviour, with `TracerProviderBuilder::with_error_events_to_status(false)`. And the built-in Prometheus endpoint now listens on every address its host resolves to.
+
 ### Added
 - **`Builder::with_prometheus(addr)` turns on the built-in Prometheus endpoint from the program,** as `OTEL_METRICS_EXPORTER=prometheus` does from the environment. Its address wins over `OTEL_EXPORTER_PROMETHEUS_HOST` and `_PORT` and a configuration file's, and one endpoint runs.
 - **`Guard::prometheus_exporter()` renders the metrics pipeline for Prometheus,** to serve `/metrics` from a server of your own (with `oxtel_tower::MetricsService`, say), in place of `meter_provider().unwrap()` and `PrometheusExporter::new(meters.clone(), meters.resource().clone())`. `PrometheusExporter::for_provider(&meters)` does the same from a meter provider.
 - **`Guard::prometheus_addrs()` and `PrometheusServer::local_addrs()`** list every address the endpoint listens on. `prometheus_addr()` and `local_addr()` still return the first.
 - **`TracerProviderBuilder::with_error_events_to_status(false)`** keeps error events from marking spans as failed; see below.
 - **Cloud resource detectors for AWS, Google Cloud and Azure,** named `aws`, `gcp` and `azure` in `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` or a configuration file's detectors, or added with `with_detector(AwsDetector::default())` and the like. Each asks its provider's instance metadata service for `cloud.provider`, `cloud.platform`, `cloud.region`, `cloud.availability_zone` (AWS and Google), `cloud.account.id`, `cloud.resource_id` (Azure), `host.id`, `host.name` and `host.type`, plus `host.image.id` on AWS. The platform is EC2, Compute Engine or an Azure VM, or EKS, GKE or AKS inside Kubernetes. They're off unless named, since they use the network, and each gives up after 500 ms, finding nothing, off its cloud. AWS uses IMDSv2 tokens.
-- **`SamplerHandle` changes the sampler while the program runs.** Build the tracer provider with `with_sampler_handle(handle.clone())` and call `handle.set(sampler)`: spans started afterwards use the new sampler, and spans already started keep their decision. Each thread rereads the sampler only after a change. A provider built without a handle is unchanged and pays nothing. OpAMP's remote configuration will use it.
+- **`SamplerHandle` changes the sampler while the program runs.** Build the tracer provider with `with_sampler_handle(handle.clone())` and call `handle.set(sampler)`: spans started afterwards use the new sampler, and spans already started keep their decision. Each thread rereads the sampler only after a change. A provider built without a handle is unchanged and pays nothing. OpAMP's remote configuration uses it.
 - **`oxtel-opamp`, an OpAMP client** (docs/opamp.md). It reports what the program is (the resource, with the `service.*` attributes identifying it and `service.instance.id` as the instance uid), its health, the settings in force and how the last remote configuration went. It takes from the server a document setting the sampler, the trace and log filters and which signals are exported, applied all or nothing through an `Agent` the program implements. It speaks plain HTTP, polling at each heartbeat, and with the `websocket` feature a WebSocket the server can push a new configuration down at once (one new dependency, `tungstenite`, with its TLS features off; `wss` uses the same rustls as `https`). It runs on one thread, with no async runtime, retries with backoff, honours an overloaded server's `Retry-After`, and says goodbye on shutdown. Endpoints, headers and credentials can't be changed remotely. oxtel's `opamp` feature uses it; a program that builds its own pipelines can implement `Agent` itself.
 - **OpAMP in oxtel, with the `opamp` feature** (off by default; `opamp-websocket` adds `ws://` and `wss://`). Set `OXTEL_OPAMP_ENDPOINT`, or call `Builder::with_opamp(endpoint)`, and a management server sees the program and its telemetry's health, and changes its sampling, its traces and logs filters and which signals are exported while it runs: [remote configuration](https://oxtel.agentstatelabs.com/guide/opamp/). `OXTEL_OPAMP_HEADERS` adds headers, and `https` and `wss` use OTLP's TLS files. A setting a configuration leaves out goes back to the program's own, and a configuration that doesn't parse changes nothing. Traces off samples nothing, logs off exports no log records, and metrics off pauses the periodic exporters while totals keep adding up. The startup line names the server. Without an endpoint, nothing changes, and without the feature, there's no OpAMP code. CI checks it against opamp-go's example server, OpenTelemetry's reference OpAMP server.
 
@@ -324,7 +330,8 @@ Benchmarks against the official OpenTelemetry Rust stack are in `bench/RESULTS.m
   - Retries with backoff for 429, 502, 503, 504 and connection failures, honouring `Retry-After`. Other failures aren't retried.
   - Rejected spans from partial-success responses are counted.
 
-[Unreleased]: https://github.com/agentstatelabs/oxtel/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/agentstatelabs/oxtel/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/agentstatelabs/oxtel/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/agentstatelabs/oxtel/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/agentstatelabs/oxtel/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/agentstatelabs/oxtel/compare/v0.3.1...v0.4.0
