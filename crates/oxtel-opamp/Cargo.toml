@@ -21,7 +21,7 @@ default = []
 websocket = ["dep:tungstenite", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots"]
 
 [dependencies]
-oxtel-sdk = { path = "../oxtel-sdk", version = "0.4.2" }
+oxtel-sdk = { path = "../oxtel-sdk", version = "0.4.3" }
 prost = "0.14"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 fastrand = "2.4"
