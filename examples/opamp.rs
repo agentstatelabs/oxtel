@@ -35,7 +35,7 @@ fn main() -> Result<(), oxtel::Error> {
         .install()?;
     // ANCHOR_END: setup
 
-    for order in 1.. {
+    for order in 1..=u32::MAX {
         tracing::info_span!("order", order.id = order).in_scope(|| {
             tracing::info!("order placed");
             if order % 5 == 0 {
