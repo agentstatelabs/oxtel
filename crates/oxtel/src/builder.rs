@@ -57,6 +57,8 @@ pub struct Builder {
     mappings: Vec<std::sync::Arc<dyn oxtel_sdk::trace::EventMapping>>,
     #[cfg(feature = "mappings")]
     built_in_mappings: bool,
+    #[cfg(feature = "opamp")]
+    opamp: Option<String>,
 }
 
 impl Default for Builder {
@@ -86,6 +88,8 @@ impl Default for Builder {
             mappings: Vec::new(),
             #[cfg(feature = "mappings")]
             built_in_mappings: true,
+            #[cfg(feature = "opamp")]
+            opamp: None,
         }
     }
 }
@@ -267,6 +271,24 @@ impl Builder {
         self
     }
 
+    /// Report to the OpAMP server at `endpoint`, such as
+    /// `http://localhost:4320/v1/opamp`, and take sampling, filters and
+    /// which signals are exported from it while the program runs. With the
+    /// `opamp-websocket` feature, a `ws://` or `wss://` endpoint lets the
+    /// server push a change at once; over HTTP the client asks every 30 s.
+    ///
+    /// `OXTEL_OPAMP_ENDPOINT` overrides it, and turns OpAMP on without it.
+    /// `OXTEL_OPAMP_HEADERS` adds headers, and `https` and `wss` use OTLP's
+    /// TLS files (`OTEL_EXPORTER_OTLP_CERTIFICATE` and the client
+    /// certificate and key). The server can't change endpoints, headers or
+    /// exporters. A server that can't be reached is tried again, and the
+    /// log says so; telemetry carries on as configured.
+    #[cfg(feature = "opamp")]
+    pub fn with_opamp(mut self, endpoint: impl Into<String>) -> Self {
+        self.opamp = Some(endpoint.into());
+        self
+    }
+
     /// How long dropping the guard waits for the pipelines to finish
     /// exporting. Default: 5 s.
     pub fn with_shutdown_timeout(mut self, timeout: Duration) -> Self {
@@ -338,7 +360,9 @@ impl Builder {
             mut warnings,
         } = plan;
 
-        let local_out = local_output(env_local, self.local, self.local_output, self.local_writer);
+        #[cfg_attr(not(feature = "opamp"), allow(unused_mut))]
+        let mut local_out =
+            local_output(env_local, self.local, self.local_output, self.local_writer);
         let mut summary = Summary {
             #[cfg(feature = "config")]
             config_file: config_file.map(|p| p.trim().to_string()),
@@ -353,15 +377,10 @@ impl Builder {
             disabled,
             ..Summary::default()
         };
-        let local = |events: Targets, spans: Targets| {
-            local_out.map(|(format, out, _)| {
-                LocalLayer::new(format)
-                    .with_resource(&resource)
-                    .with_writer(out)
-                    .with_filter(LogFilter { events, spans })
-                    .boxed()
-            })
-        };
+        // Local lines without a filter of their own follow the logs filter,
+        // OpAMP's changes to it included.
+        #[cfg(feature = "opamp")]
+        let local_is_its_own = self.local_filter.is_some();
         let local_directives = directives(
             "local logs",
             self.local_filter.or_else(|| self.logs_filter.clone()),
@@ -370,7 +389,16 @@ impl Builder {
         if disabled {
             let log_level = log_level(&[&local_directives], &self.layers);
             let mut layers: Vec<BoxedLayer> = Vec::new();
-            layers.extend(local(local_directives.clone(), local_directives));
+            layers.extend(local_out.map(|(format, out, _)| {
+                LocalLayer::new(format)
+                    .with_resource(&resource)
+                    .with_writer(out)
+                    .with_filter(LogFilter {
+                        events: local_directives.clone(),
+                        spans: local_directives,
+                    })
+                    .boxed()
+            }));
             layers.extend(self.layers);
             return Ok(Telemetry {
                 dispatch: Dispatch::new(tracing_subscriber::registry().with(layers)),
@@ -380,23 +408,30 @@ impl Builder {
                     logs: None,
                     metrics: None,
                     prometheus: None,
+                    #[cfg(feature = "opamp")]
+                    opamp: None,
                     timeout: self.shutdown_timeout,
                     summary: summary.line(),
                 },
                 warnings,
                 trace_context: false,
-                log_level,
+                log_bridge: LogBridge::new(log_level),
             });
         }
 
+        #[cfg(feature = "opamp")]
+        let opamp = crate::opamp::Settings::from_env(self.opamp);
+        // The most verbose level the program's own layers want.
+        #[cfg_attr(not(feature = "opamp"), allow(unused_variables))]
+        let layers_level = log_level(&[], &self.layers);
         let traces_directives = directives("traces", self.traces_filter, &mut warnings);
         let logs_directives = directives("logs", self.logs_filter, &mut warnings);
         // Before mappings open their libraries' events to the trace layer:
         // that shouldn't send every `log` record through the bridge.
-        let log_level = log_level(
+        let log_bridge = LogBridge::new(log_level(
             &[&local_directives, &logs_directives, &traces_directives],
             &self.layers,
-        );
+        ));
         #[cfg(feature = "mappings")]
         let mappings = {
             let mut mappings = self.mappings;
@@ -408,15 +443,25 @@ impl Builder {
         // The trace layer's filter, letting through the events the mappings
         // read unless the directives name their targets.
         #[allow(unused_mut)]
-        let mut trace_layer_directives = traces_directives.clone();
+        let mut mapping_targets: Vec<(&'static str, tracing::Level)> = Vec::new();
         #[cfg(feature = "mappings")]
         for mapping in &mappings {
-            for &(target, level) in mapping.targets() {
-                if !traces_directives.iter().any(|(t, _)| t == target) {
-                    trace_layer_directives = trace_layer_directives.with_target(target, level);
-                }
+            mapping_targets.extend_from_slice(mapping.targets());
+        }
+        let mut trace_layer_directives = traces_directives.clone();
+        for &(target, level) in &mapping_targets {
+            if !traces_directives.iter().any(|(t, _)| t == target) {
+                trace_layer_directives = trace_layer_directives.with_target(target, level);
             }
         }
+        // What OpAMP can change: the sampler, the filters, and whether
+        // periodic metric exporters export.
+        #[cfg(feature = "opamp")]
+        let sampler_handle = opamp
+            .as_ref()
+            .map(|_| oxtel_sdk::trace::SamplerHandle::new(sampler.clone().unwrap_or_default()));
+        #[cfg(feature = "opamp")]
+        let metrics_on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
 
         let dests = |procs: &[Proc], kind, hooks: bool| {
             let mut dests: Vec<Dest> = procs.iter().map(|p| Dest::of_proc(p, kind)).collect();
@@ -465,8 +510,14 @@ impl Builder {
         let mut b = TracerProvider::builder()
             .with_resource(resource.clone())
             .with_span_events(logs.is_none() && spans_go_somewhere);
+        #[cfg(feature = "opamp")]
+        let initial_sampler = sampler.clone().unwrap_or_default();
         if let Some(sampler) = sampler {
             b = b.with_sampler(sampler);
+        }
+        #[cfg(feature = "opamp")]
+        if let Some(handle) = &sampler_handle {
+            b = b.with_sampler_handle(handle.clone());
         }
         if let Some(limits) = span_limits {
             b = b.with_span_limits(limits);
@@ -506,6 +557,12 @@ impl Builder {
             let mut pull = Vec::new();
             for reader in readers {
                 match reader {
+                    #[cfg(feature = "opamp")]
+                    Reader::Periodic(sink, config) if opamp.is_some() => {
+                        let on = std::sync::Arc::clone(&metrics_on);
+                        let switched = crate::opamp::Switched { inner: sink, on };
+                        b = b.with_periodic_exporter_config(switched, config);
+                    }
                     Reader::Periodic(sink, config) => {
                         b = b.with_periodic_exporter_config(sink, config);
                     }
@@ -556,20 +613,100 @@ impl Builder {
             ));
         }
 
-        let mut layers: Vec<BoxedLayer> =
-            vec![traces.layer().with_filter(trace_layer_directives).boxed()];
-        if let Some(logs) = &logs {
-            layers.push(
-                logs.layer()
-                    .with_filter(LogFilter {
-                        events: logs_directives,
-                        spans: traces_directives.clone(),
-                    })
-                    .boxed(),
-            );
+        let log_filter = LogFilter {
+            events: logs_directives.clone(),
+            spans: traces_directives.clone(),
+        };
+        let local_filter = LogFilter {
+            events: local_directives.clone(),
+            spans: traces_directives.clone(),
+        };
+        let mut layers: Vec<BoxedLayer> = Vec::new();
+        #[cfg(feature = "opamp")]
+        let opamp = match (opamp, sampler_handle) {
+            (Some(settings), Some(sampler)) => {
+                // Filters OpAMP can replace, for the layers that exist.
+                let trace_layer =
+                    crate::filter::Reloadable::new(LogFilter::both(trace_layer_directives.clone()));
+                layers.push(traces.layer().with_filter(trace_layer.clone()).boxed());
+                let log_layer = logs.as_ref().map(|logs| {
+                    let filter = crate::filter::Reloadable::new(log_filter.clone());
+                    layers.push(logs.layer().with_filter(filter.clone()).boxed());
+                    filter
+                });
+                let local_layer = local_out.take().map(|(format, out, _)| {
+                    let filter = crate::filter::Reloadable::new(local_filter.clone());
+                    layers.push(
+                        LocalLayer::new(format)
+                            .with_resource(&resource)
+                            .with_writer(out)
+                            .with_filter(filter.clone())
+                            .boxed(),
+                    );
+                    filter
+                });
+                let controls = crate::opamp::Controls {
+                    sampler,
+                    trace_layer,
+                    log_layer,
+                    local_layer,
+                    metrics_on,
+                    mapping_targets,
+                    layers_level,
+                    log_bridge: log_bridge.clone(),
+                };
+                let initial = crate::opamp::Initial {
+                    sampler: initial_sampler,
+                    traces: traces_directives.clone(),
+                    logs: logs_directives.clone(),
+                    local: local_is_its_own.then(|| local_directives.clone()),
+                };
+                Some((settings, controls, initial))
+            }
+            _ => None,
+        };
+        // Without OpAMP, filters that never change.
+        if layers.is_empty() {
+            layers.push(traces.layer().with_filter(trace_layer_directives).boxed());
+            if let Some(logs) = &logs {
+                layers.push(logs.layer().with_filter(log_filter).boxed());
+            }
+            layers.extend(local_out.map(|(format, out, _)| {
+                LocalLayer::new(format)
+                    .with_resource(&resource)
+                    .with_writer(out)
+                    .with_filter(local_filter)
+                    .boxed()
+            }));
         }
-        layers.extend(local(local_directives, traces_directives));
         layers.extend(self.layers);
+        let traces = std::sync::Arc::new(traces);
+        let logs = logs.map(std::sync::Arc::new);
+        #[cfg(feature = "opamp")]
+        let opamp = opamp.and_then(|(settings, controls, initial)| {
+            let pipelines = crate::opamp::Pipelines {
+                traces: spans_go_somewhere.then(|| std::sync::Arc::clone(&traces)),
+                // Periodic exporters', which a scrape endpoint doesn't have.
+                metrics: metrics.clone().filter(|_| {
+                    summary
+                        .metrics
+                        .iter()
+                        .any(|d| matches!(d, Dest::Exporter(_) | Dest::Program))
+                }),
+                logs: logs.clone(),
+            };
+            let agent = crate::opamp::OxtelAgent::new(controls, initial, pipelines);
+            match settings.start(resource.clone(), agent) {
+                Ok(client) => {
+                    summary.opamp = Some(client.endpoint().to_string());
+                    Some(client)
+                }
+                Err(e) => {
+                    warnings.push(format!("OpAMP is off: {e}"));
+                    None
+                }
+            }
+        });
         Ok(Telemetry {
             dispatch: Dispatch::new(tracing_subscriber::registry().with(layers)),
             recorder: metrics.as_ref().map(MeterProvider::recorder),
@@ -578,12 +715,14 @@ impl Builder {
                 logs,
                 metrics,
                 prometheus,
+                #[cfg(feature = "opamp")]
+                opamp,
                 timeout: self.shutdown_timeout,
                 summary: summary.line(),
             },
             warnings,
             trace_context,
-            log_level,
+            log_bridge,
         })
     }
 }
@@ -658,6 +797,58 @@ fn log_level(directives: &[&Targets], layers: &[BoxedLayer]) -> LevelFilter {
         .unwrap_or(LevelFilter::OFF)
 }
 
+/// The `log` crate's level for `level`.
+#[cfg(feature = "log")]
+fn log_filter(level: LevelFilter) -> tracing_log::log::LevelFilter {
+    match level.into_level() {
+        Some(tracing::Level::TRACE) => tracing_log::log::LevelFilter::Trace,
+        Some(tracing::Level::DEBUG) => tracing_log::log::LevelFilter::Debug,
+        Some(tracing::Level::INFO) => tracing_log::log::LevelFilter::Info,
+        Some(tracing::Level::WARN) => tracing_log::log::LevelFilter::Warn,
+        Some(tracing::Level::ERROR) => tracing_log::log::LevelFilter::Error,
+        None => tracing_log::log::LevelFilter::Off,
+    }
+}
+
+/// The most verbose level the bridge from the `log` crate forwards, which
+/// OpAMP changes with the filters, and whether oxtel installed the bridge.
+/// A change before [`Telemetry::install`] is the level it installs with.
+#[derive(Clone)]
+pub(crate) struct LogBridge(std::sync::Arc<std::sync::Mutex<(LevelFilter, bool)>>);
+
+impl LogBridge {
+    pub(crate) fn new(level: LevelFilter) -> Self {
+        LogBridge(std::sync::Arc::new(std::sync::Mutex::new((level, false))))
+    }
+
+    #[cfg_attr(not(feature = "log"), allow(dead_code))]
+    fn lock(&self) -> std::sync::MutexGuard<'_, (LevelFilter, bool)> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Install the bridge, unless another `log` logger is installed.
+    #[cfg(feature = "log")]
+    fn install(&self) -> bool {
+        let mut state = self.lock();
+        state.1 = tracing_log::LogTracer::builder()
+            .with_max_level(log_filter(state.0))
+            .init()
+            .is_ok();
+        state.1
+    }
+
+    /// Forward records up to `level` from now on.
+    #[cfg(feature = "opamp")]
+    pub(crate) fn set(&self, level: LevelFilter) {
+        let mut state = self.lock();
+        state.0 = level;
+        #[cfg(feature = "log")]
+        if state.1 {
+            tracing_log::log::set_max_level(log_filter(level));
+        }
+    }
+}
+
 /// Whether `OXTEL_MAPPINGS` leaves the built-in mappings on: `all` (the
 /// default) or `none`.
 #[cfg(feature = "mappings")]
@@ -685,7 +876,7 @@ pub struct Telemetry {
     warnings: Vec<String>,
     trace_context: bool,
     #[cfg_attr(not(feature = "log"), allow(dead_code))]
-    log_level: LevelFilter,
+    log_bridge: LogBridge,
 }
 
 impl Telemetry {
@@ -733,19 +924,7 @@ impl Telemetry {
         }
         #[cfg(feature = "log")]
         {
-            let level = match self.log_level.into_level() {
-                Some(tracing::Level::TRACE) => tracing_log::log::LevelFilter::Trace,
-                Some(tracing::Level::DEBUG) => tracing_log::log::LevelFilter::Debug,
-                Some(tracing::Level::INFO) => tracing_log::log::LevelFilter::Info,
-                Some(tracing::Level::WARN) => tracing_log::log::LevelFilter::Warn,
-                Some(tracing::Level::ERROR) => tracing_log::log::LevelFilter::Error,
-                None => tracing_log::log::LevelFilter::Off,
-            };
-            if tracing_log::LogTracer::builder()
-                .with_max_level(level)
-                .init()
-                .is_err()
-            {
+            if !self.log_bridge.install() {
                 tracing::warn!(
                     target: "oxtel",
                     "another `log` logger is installed; records from the `log` crate won't reach oxtel"

@@ -62,6 +62,10 @@
 //!   default): a database span for each of sqlx's queries, for one. See
 //!   [`mappings`] for what they can and can't record; `OXTEL_MAPPINGS=none`
 //!   leaves them out.
+//! - With the `opamp` feature, and `OXTEL_OPAMP_ENDPOINT` or
+//!   `Builder::with_opamp`, an OpAMP server sees the program and its
+//!   telemetry's health, and changes its sampling, filters and exported
+//!   signals while it runs. `opamp-websocket` adds `ws://` and `wss://`.
 //! - Settings oxtel can't honour, such as `OTEL_TRACES_EXPORTER=zipkin`, are
 //!   logged as warnings with the target `oxtel`, rather than failing.
 //!
@@ -77,6 +81,8 @@ mod filter;
 mod guard;
 #[cfg(feature = "mappings")]
 pub mod mappings;
+#[cfg(feature = "opamp")]
+mod opamp;
 mod plan;
 pub mod propagation;
 mod summary;

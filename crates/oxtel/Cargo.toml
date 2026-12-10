@@ -26,6 +26,13 @@ log = ["dep:tracing-log"]
 # Spans and metrics, under the conventions' names, from what libraries
 # already report through `tracing`, such as sqlx's query events.
 mappings = ["dep:oxtel-sql"]
+# An OpAMP client, started when OXTEL_OPAMP_ENDPOINT (or `with_opamp`) names
+# a server: it reports the program and its telemetry's health, and takes
+# sampling, filters and which signals are exported from the server, live.
+opamp = ["dep:oxtel-opamp"]
+# OpAMP over a WebSocket too, for ws:// and wss:// endpoints, so the server
+# can push a configuration at once.
+opamp-websocket = ["opamp", "oxtel-opamp/websocket"]
 
 [dependencies]
 oxtel-sdk = { path = "../oxtel-sdk", version = "0.4.2" }
@@ -33,6 +40,7 @@ oxtel-otlp = { path = "../oxtel-otlp", version = "0.4.2", optional = true }
 oxtel-config = { path = "../oxtel-config", version = "0.4.2", optional = true }
 oxtel-prometheus = { path = "../oxtel-prometheus", version = "0.4.2" }
 oxtel-sql = { path = "../oxtel-sql", version = "0.4.2", optional = true }
+oxtel-opamp = { path = "../oxtel-opamp", version = "0.4.2", optional = true }
 metrics = "0.24"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-core = { version = "0.1.36", default-features = false, features = ["std"] }
@@ -40,7 +48,11 @@ tracing-log = { version = "0.2", default-features = false, features = ["log-trac
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
 [dev-dependencies]
+flate2 = "1.1"
 log = "0.4.34"
+# The OpAMP server in the tests speaks the wire types.
+oxtel-opamp = { path = "../oxtel-opamp" }
+prost = "0.14"
 serde_json = "1"
 # The sqlx mapping and oxtel-sql's sqlx wrapper together.
 oxtel-sql = { path = "../oxtel-sql", features = ["sqlx-0.8", "sqlx-0.9"] }

@@ -2,8 +2,8 @@
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oxtel_sdk::Resource;
@@ -59,7 +59,9 @@ pub struct OpampClient {
     endpoint: String,
     instance_uid: String,
     control: Option<mpsc::Sender<()>>,
-    done: Option<mpsc::Receiver<()>>,
+    // In a mutex only so that the client is Sync, and can be kept in a
+    // static.
+    done: Mutex<mpsc::Receiver<()>>,
 }
 
 impl OpampClient {
@@ -98,9 +100,8 @@ impl OpampClient {
     fn stop(&mut self) {
         if let Some(control) = self.control.take() {
             let _ = control.send(());
-            if let Some(done) = self.done.take() {
-                let _ = done.recv_timeout(GOODBYE + Duration::from_secs(1));
-            }
+            let done = self.done.get_mut().unwrap_or_else(|e| e.into_inner());
+            let _ = done.recv_timeout(GOODBYE + Duration::from_secs(1));
         }
     }
 }
@@ -233,7 +234,7 @@ impl OpampClientBuilder {
             endpoint: shown,
             instance_uid: uuid_text(&uid),
             control: Some(control),
-            done: Some(done),
+            done: Mutex::new(done),
         })
     }
 }

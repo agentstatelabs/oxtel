@@ -49,6 +49,7 @@ const TRACE_LAYER: &str = "crates/oxtel-sdk/src/trace/layer.rs";
 const LOG_LAYER: &str = "crates/oxtel-sdk/src/logs/layer.rs";
 const READER: &str = "crates/oxtel-sdk/src/metrics/reader.rs";
 const STORE: &str = "crates/oxtel-sdk/src/metrics/store.rs";
+const OPAMP: &str = "crates/oxtel/src/opamp.rs";
 
 /// How OTLP's per-signal settings are read: `OTEL_EXPORTER_OTLP_{SIGNAL}_`
 /// and the setting's suffix.
@@ -245,22 +246,31 @@ pub const GROUPS: &[Group] = &[
                 name: "OTEL_EXPORTER_OTLP_CERTIFICATE",
                 per_signal: true,
                 default: "the bundled root certificates",
-                about: "A PEM file of the certificates to verify the receiver with, in place of the bundled roots.",
-                read: &[(OTLP, &[OTLP_SIGNAL, OTLP_FILE, "CERTIFICATE"])],
+                about: "A PEM file of the certificates to verify the receiver with, in place of the bundled roots. The general variable applies to an `https` or `wss` OpAMP server too.",
+                read: &[
+                    (OTLP, &[OTLP_SIGNAL, OTLP_FILE, "CERTIFICATE"]),
+                    (OPAMP, &["OTEL_EXPORTER_OTLP_CERTIFICATE"]),
+                ],
             },
             Setting {
                 name: "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE",
                 per_signal: true,
                 default: "unset",
-                about: "A PEM file with a client certificate to present, for mutual TLS. It needs the key below.",
-                read: &[(OTLP, &[OTLP_SIGNAL, OTLP_FILE, "CLIENT_CERTIFICATE"])],
+                about: "A PEM file with a client certificate to present, for mutual TLS. It needs the key below. The general variable applies to OpAMP too.",
+                read: &[
+                    (OTLP, &[OTLP_SIGNAL, OTLP_FILE, "CLIENT_CERTIFICATE"]),
+                    (OPAMP, &["OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE"]),
+                ],
             },
             Setting {
                 name: "OTEL_EXPORTER_OTLP_CLIENT_KEY",
                 per_signal: true,
                 default: "unset",
                 about: "A PEM file with the client certificate's private key.",
-                read: &[(OTLP, &[OTLP_SIGNAL, OTLP_FILE, "CLIENT_KEY"])],
+                read: &[
+                    (OTLP, &[OTLP_SIGNAL, OTLP_FILE, "CLIENT_KEY"]),
+                    (OPAMP, &["OTEL_EXPORTER_OTLP_CLIENT_KEY"]),
+                ],
             },
             Setting {
                 name: "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE",
@@ -310,6 +320,26 @@ pub const GROUPS: &[Group] = &[
                 default: "`9464`",
                 about: "The port to listen on.",
                 read: &[(CONFIG, &["OTEL_EXPORTER_PROMETHEUS_PORT"])],
+            },
+        ],
+    },
+    Group {
+        title: "OpAMP",
+        intro: "A server that sees which programs run and changes their sampling, filters and signals while they run. Needs oxtel's `opamp` feature, which is off by default; `opamp-websocket` adds `ws://` and `wss://` endpoints.",
+        settings: &[
+            Setting {
+                name: "OXTEL_OPAMP_ENDPOINT",
+                per_signal: false,
+                default: "unset: no OpAMP client",
+                about: "The OpAMP server to report to, such as `http://localhost:4320/v1/opamp` or `ws://localhost:4320/v1/opamp`. It overrides `with_opamp`. Over HTTP the client asks for news every 30 s, or as often as the server says; over a WebSocket the server pushes them.",
+                read: &[(OPAMP, &["OXTEL_OPAMP_ENDPOINT"])],
+            },
+            Setting {
+                name: "OXTEL_OPAMP_HEADERS",
+                per_signal: false,
+                default: "unset",
+                about: "Headers for every OpAMP request, as `key=value` pairs separated by commas, values percent-encoded, as in `OTEL_EXPORTER_OTLP_HEADERS`.",
+                read: &[(OPAMP, &["OXTEL_OPAMP_HEADERS"])],
             },
         ],
     },
