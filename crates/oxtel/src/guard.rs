@@ -153,3 +153,16 @@ impl Drop for Guard {
         let _ = self.shutdown_all();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Guard;
+
+    /// Whatever features are on: a program may keep its guard in a static.
+    #[test]
+    fn the_guard_and_telemetry_can_be_shared_between_threads() {
+        fn shared<T: Send + Sync>() {}
+        shared::<Guard>();
+        shared::<crate::Telemetry>();
+    }
+}
