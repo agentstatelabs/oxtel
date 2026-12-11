@@ -13,7 +13,7 @@ homepage.workspace = true
 authors.workspace = true
 
 [dependencies]
-metrics = "0.24"
+metrics = "0.25"
 # 1.45 stabilized the busy-time metric.
 tokio = { version = "1.45", default-features = false, features = ["rt"] }
 

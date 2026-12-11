@@ -16,7 +16,7 @@ authors.workspace = true
 oxtel-sdk = { path = "../oxtel-sdk", version = "0.4.3" }
 
 [dev-dependencies]
-metrics = "0.24"
+metrics = "0.25"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
